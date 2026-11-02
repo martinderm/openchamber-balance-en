@@ -8,18 +8,18 @@ import { randomUUID } from "node:crypto";
 // src/shared/relay-url.ts
 var normalizeRelayUrl = (input) => {
   const value = input.trim();
-  if (!value) throw new Error("\u8BF7\u586B\u5199\u670D\u52A1\u5730\u5740");
+  if (!value) throw new Error("Enter a service URL");
   let url;
   try {
     url = new URL(value.includes("://") ? value : `https://${value}`);
   } catch {
-    throw new Error("\u8BF7\u8F93\u5165\u6709\u6548\u7684\u670D\u52A1\u5730\u5740\uFF0C\u4F8B\u5982 https://relay.example.com");
+    throw new Error("Enter a valid service URL, for example https://relay.example.com");
   }
   if (!["https:", "http:"].includes(url.protocol) || !url.hostname) {
-    throw new Error("\u670D\u52A1\u5730\u5740\u4EC5\u652F\u6301 HTTP \u6216 HTTPS");
+    throw new Error("The service URL must use HTTP or HTTPS");
   }
   if (url.username || url.password || url.search || url.hash) {
-    throw new Error("\u670D\u52A1\u5730\u5740\u4E0D\u80FD\u5305\u542B\u8D26\u53F7\u3001\u5BC6\u94A5\u3001\u67E5\u8BE2\u53C2\u6570\u6216\u951A\u70B9");
+    throw new Error("The service URL must not contain credentials, query parameters or a fragment");
   }
   const pathname = url.pathname.replace(/\/+$/, "").replace(/\/v1$/i, "");
   return `${url.origin}${pathname}`;
@@ -176,7 +176,7 @@ var readConfig = () => {
     raw = fs.readFileSync(CONFIG_FILE, "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return { relays: [] };
-    throw new RequestError(500, "\u65E0\u6CD5\u8BFB\u53D6\u4E2D\u8F6C\u7AD9\u914D\u7F6E\uFF0C\u8BF7\u68C0\u67E5\u6587\u4EF6\u6743\u9650");
+    throw new RequestError(500, "Cannot read the relay configuration. Check the file permissions.");
   }
   try {
     const parsed = JSON.parse(raw);
@@ -185,7 +185,7 @@ var readConfig = () => {
     if (!Array.isArray(relays) || !relays.every(isRelay)) throw new Error();
     return { relays };
   } catch {
-    throw new RequestError(500, "\u4E2D\u8F6C\u7AD9\u914D\u7F6E\u683C\u5F0F\u6709\u8BEF\uFF0C\u8BF7\u4FEE\u590D config.json \u540E\u91CD\u8BD5\uFF1B\u73B0\u6709\u6587\u4EF6\u672A\u4FEE\u6539");
+    throw new RequestError(500, "The relay configuration is malformed. Fix config.json and try again; the existing file was not modified.");
   }
 };
 var writeConfig = (config) => {
@@ -199,7 +199,7 @@ var writeConfig = (config) => {
       fs.unlinkSync(temporary);
     } catch {
     }
-    throw new RequestError(500, "\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u914D\u7F6E\u76EE\u5F55\u7684\u5199\u5165\u6743\u9650");
+    throw new RequestError(500, "Saving failed. Check the write permission of the configuration directory.");
   }
 };
 var fetchJson = async (url, headers, signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)) => {
@@ -287,7 +287,7 @@ var fetchCommandCode = async (credential) => {
     "x-api-key": credential.key
   };
   const whoami = await fetchJson("https://api.commandcode.ai/alpha/whoami", headers);
-  if (!whoami.ok) throw new Error(`Command Code whoami \u8FD4\u56DE HTTP ${whoami.status}`);
+  if (!whoami.ok) throw new Error(`Command Code whoami returned HTTP ${whoami.status}`);
   const org = whoami.body?.org ?? null;
   const orgId = org && typeof org.id === "string" ? org.id : null;
   const creditsUrl = orgId ? `https://api.commandcode.ai/alpha/billing/credits?orgId=${encodeURIComponent(orgId)}` : "https://api.commandcode.ai/alpha/billing/credits";
@@ -296,29 +296,29 @@ var fetchCommandCode = async (credential) => {
     fetchJson("https://api.commandcode.ai/alpha/billing/subscriptions", headers).catch(() => null),
     fetchJson("https://api.commandcode.ai/alpha/usage/summary", headers).catch(() => null)
   ]);
-  if (!credits.ok) throw new Error(`Command Code \u8D26\u5355\u63A5\u53E3\u8FD4\u56DE HTTP ${credits.status}`);
+  if (!credits.ok) throw new Error(`Command Code billing API returned HTTP ${credits.status}`);
   const body = credits.body;
   const subscriptionData = subscriptions?.ok ? subscriptions.body?.data ?? null : null;
   const periodEnd = subscriptionData?.currentPeriodEnd ?? subscriptionData?.expiresAt ?? null;
   const periodSpent = summary?.ok ? asNumber(summary.body?.totalCredits) ?? asNumber(summary.body?.totalCost) : null;
   const monthlyCredits = asNumber(body?.credits?.monthlyCredits);
   const windows = [];
-  const fiveHour = windowFromCounts("5h", "5 \u5C0F\u65F6", body?.windowLimits?.fiveHour?.used, body?.windowLimits?.fiveHour?.cap, body?.windowLimits?.fiveHour?.resetAt);
-  const weekly = windowFromCounts("weekly", "\u6BCF\u5468", body?.windowLimits?.weekly?.used, body?.windowLimits?.weekly?.cap, body?.windowLimits?.weekly?.resetAt);
+  const fiveHour = windowFromCounts("5h", "5 hours", body?.windowLimits?.fiveHour?.used, body?.windowLimits?.fiveHour?.cap, body?.windowLimits?.fiveHour?.resetAt);
+  const weekly = windowFromCounts("weekly", "Weekly", body?.windowLimits?.weekly?.used, body?.windowLimits?.weekly?.cap, body?.windowLimits?.weekly?.resetAt);
   if (fiveHour) windows.push(fiveHour);
   if (weekly) windows.push(weekly);
   if (periodSpent !== null && monthlyCredits !== null && periodSpent >= 0 && monthlyCredits >= 0) {
     const cap = periodSpent + monthlyCredits;
     if (cap > 0) {
       const round = (value) => (Math.round(value * 100) / 100).toString();
-      windows.push(makeWindow("monthly", "\u6BCF\u6708", periodSpent / cap * 100, periodEnd, `${round(periodSpent)} / ${round(cap)}`));
+      windows.push(makeWindow("monthly", "Monthly", periodSpent / cap * 100, periodEnd, `${round(periodSpent)} / ${round(cap)}`));
     }
   }
   const planId = typeof subscriptionData?.planId === "string" ? subscriptionData.planId : null;
   return {
-    plan: shortPlanLabel(planId) ?? (org ? "\u7EC4\u7EC7" : null),
+    plan: shortPlanLabel(planId) ?? (org ? "Organization" : null),
     windows,
-    balance: makeBalance(monthlyCredits, "\u79EF\u5206")
+    balance: makeBalance(monthlyCredits, "credits")
   };
 };
 var fetchStepfun = async (credential) => {
@@ -327,16 +327,16 @@ var fetchStepfun = async (credential) => {
     Accept: "application/json",
     Authorization: `Bearer ${credential.key}`
   });
-  if (!answer.ok) throw new Error(`StepFun \u8D26\u6237\u63A5\u53E3\u8FD4\u56DE HTTP ${answer.status}`);
+  if (!answer.ok) throw new Error(`StepFun account API returned HTTP ${answer.status}`);
   const body = answer.body;
   const total = asNumber(body?.balance);
   const cash = asNumber(body?.total_cash_balance);
   const voucher = asNumber(body?.total_voucher_balance);
   const parts = [];
-  if (cash !== null) parts.push(`\u73B0\u91D1 \xA5${cash.toFixed(2)}`);
-  if (voucher !== null) parts.push(`\u4EE3\u91D1\u5238 \xA5${voucher.toFixed(2)}`);
+  if (cash !== null) parts.push(`Cash \xA5${cash.toFixed(2)}`);
+  if (voucher !== null) parts.push(`Voucher \xA5${voucher.toFixed(2)}`);
   return {
-    plan: "\u9884\u4ED8\u8D39",
+    plan: "Prepaid",
     balance: makeBalance(total, "CNY"),
     detail: parts.length > 0 ? parts.join(" \xB7 ") : null
   };
@@ -348,13 +348,13 @@ var parseSub2Api = (body) => {
   const windows = [];
   const quota = body.quota;
   if (quota && typeof quota === "object") {
-    const window = windowFromCounts("quota", "\u989D\u5EA6", quota.used, quota.limit, quota.reset_at);
+    const window = windowFromCounts("quota", "Quota", quota.used, quota.limit, quota.reset_at);
     if (window) windows.push(window);
   }
   const subscription = body.subscription;
   if (subscription && typeof subscription === "object") {
     const percent = asNumber(subscription.used_percent);
-    if (percent !== null) windows.push(makeWindow("subscription", "\u8BA2\u9605", percent, subscription.reset_at));
+    if (percent !== null) windows.push(makeWindow("subscription", "Subscription", percent, subscription.reset_at));
   }
   return {
     plan,
@@ -364,11 +364,11 @@ var parseSub2Api = (body) => {
 };
 var parseDashboardBilling = (subscription, usage) => {
   const limit = asNumber(subscription.hard_limit_usd) ?? asNumber(subscription.system_hard_limit_usd);
-  if (limit === null) throw new Error("\u65E0\u6CD5\u8BFB\u53D6 hard_limit_usd");
+  if (limit === null) throw new Error("Could not read hard_limit_usd");
   const usedCents = usage ? asNumber(usage.total_usage) : null;
   const used = usedCents === null ? null : usedCents / 100;
-  const windows = used === null ? [] : [makeWindow("billing", "\u989D\u5EA6", limit > 0 ? used / limit * 100 : 0, null, `$${used.toFixed(2)} / $${limit.toFixed(2)}`)];
-  return { plan: "\u6309\u91CF\u4ED8\u8D39", balance: makeBalance(used === null ? null : limit - used, "USD"), windows, detail: used === null ? "\u63A5\u53E3\u672A\u63D0\u4F9B\u5DF2\u7528\u91CF\uFF0C\u6682\u65E0\u6CD5\u8BA1\u7B97\u5269\u4F59\u4F59\u989D" : null };
+  const windows = used === null ? [] : [makeWindow("billing", "Quota", limit > 0 ? used / limit * 100 : 0, null, `$${used.toFixed(2)} / $${limit.toFixed(2)}`)];
+  return { plan: "Pay as you go", balance: makeBalance(used === null ? null : limit - used, "USD"), windows, detail: used === null ? "The API did not provide usage, so the remaining balance cannot be calculated" : null };
 };
 var fetchRelay = async (relay) => {
   const base = normalizeRelayUrl(relay.baseUrl);
@@ -408,11 +408,11 @@ var fetchRelay = async (relay) => {
       return {
         plan: "New API",
         balance: makeBalance(remaining / 5e5, "USD"),
-        detail: total !== null ? `\u603B\u989D\u5EA6 $${(total / 5e5).toFixed(2)}` : null
+        detail: total !== null ? `Total quota $${(total / 5e5).toFixed(2)}` : null
       };
     }
   }
-  throw new Error([usage.status, subscription.status, newApi.status].includes(401) ? "\u8BA4\u8BC1\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5 API Key \u662F\u5426\u6709\u6548" : [usage.status, subscription.status, newApi.status].includes(403) ? "\u5F53\u524D Key \u6CA1\u6709\u67E5\u8BE2\u4F59\u989D\u7684\u6743\u9650" : "\u65E0\u6CD5\u8BC6\u522B\u4F59\u989D\u63A5\u53E3\uFF0C\u8BF7\u68C0\u67E5\u670D\u52A1\u5730\u5740\u53CA\u7AD9\u70B9\u662F\u5426\u652F\u6301\u4F59\u989D\u67E5\u8BE2");
+  throw new Error([usage.status, subscription.status, newApi.status].includes(401) ? "Authentication failed. Check that the API Key is valid" : [usage.status, subscription.status, newApi.status].includes(403) ? "This Key is not allowed to query balances" : "Unrecognized balance API. Check the service URL and whether the site supports balance queries");
 };
 var buildBalances = async (previous) => {
   const credentials = await readCredentials();
@@ -451,9 +451,9 @@ var buildBalances = async (previous) => {
 };
 var balanceCache = createBalanceCache(buildBalances);
 var describeError = (error) => {
-  if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) return "\u67E5\u8BE2\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u5237\u65B0";
-  if (error instanceof TypeError) return "\u65E0\u6CD5\u8FDE\u63A5\u670D\u52A1\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u670D\u52A1\u5730\u5740";
-  return error instanceof Error ? error.message : "\u67E5\u8BE2\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5";
+  if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) return "The query timed out. Refresh in a moment";
+  if (error instanceof TypeError) return "Cannot reach the service. Check the network or the service URL";
+  return error instanceof Error ? error.message : "The query failed. Try again in a moment";
 };
 var json = (res, status, body) => {
   res.writeHead(status, { "Content-Type": "application/json" });
@@ -469,10 +469,10 @@ var readBody = (req) => new Promise((resolve, reject) => {
     if (size > 64 * 1024) {
       failed = true;
       chunks.length = 0;
-      reject(new RequestError(413, "\u63D0\u4EA4\u5185\u5BB9\u8FC7\u5927\uFF0C\u8BF7\u7F29\u77ED\u5B57\u6BB5\u540E\u91CD\u8BD5"));
+      reject(new RequestError(413, "The request is too large. Shorten the fields and try again"));
     } else chunks.push(chunk);
   });
-  req.on("error", () => reject(new RequestError(400, "\u8BF7\u6C42\u4E2D\u65AD\uFF0C\u8BF7\u91CD\u8BD5")));
+  req.on("error", () => reject(new RequestError(400, "The request was interrupted. Try again")));
   req.on("end", () => {
     if (failed) return;
     try {
@@ -480,20 +480,20 @@ var readBody = (req) => new Promise((resolve, reject) => {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
       resolve(parsed);
     } catch {
-      reject(new RequestError(400, "\u8BF7\u6C42\u5185\u5BB9\u5FC5\u987B\u662F\u6709\u6548\u7684 JSON \u5BF9\u8C61"));
+      reject(new RequestError(400, "The request body must be a valid JSON object"));
     }
   });
 });
 var publicRelay = (relay) => ({ id: relay.id, name: relay.name, baseUrl: relay.baseUrl, hasKey: relay.apiKey.length > 0 });
 var field = (body, key, max) => {
   const value = typeof body[key] === "string" ? body[key].trim() : "";
-  if (value.length > max) throw new RequestError(400, `${key} \u957F\u5EA6\u8D85\u51FA\u9650\u5236`);
+  if (value.length > max) throw new RequestError(400, `${key} exceeds the length limit`);
   return value;
 };
 var resolveRelay = (body, config) => {
   const id = field(body, "id", 128);
   const stored = id ? config.relays.find((relay) => relay.id === id) : void 0;
-  if (id && !stored) throw new RequestError(404, "\u6B64\u4E2D\u8F6C\u7AD9\u5DF2\u79FB\u9664\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u7BA1\u7406\u9875\u9762");
+  if (id && !stored) throw new RequestError(404, "This relay was removed. Reopen the management page");
   let baseUrl;
   try {
     baseUrl = normalizeRelayUrl(field(body, "baseUrl", 2048));
@@ -502,10 +502,10 @@ var resolveRelay = (body, config) => {
   }
   const typedKey = field(body, "apiKey", 4096);
   if (!typedKey && stored && changesRelayOrigin(stored.baseUrl, baseUrl)) {
-    throw new RequestError(400, "\u66F4\u6362\u7AD9\u70B9\u5730\u5740\u65F6\uFF0C\u8BF7\u91CD\u65B0\u586B\u5199\u8BE5\u7AD9\u70B9\u7684 API Key");
+    throw new RequestError(400, "When changing the site URL, enter that site\u2019s API Key again");
   }
   const apiKey = typedKey || stored?.apiKey || "";
-  if (!apiKey) throw new RequestError(400, "\u8BF7\u586B\u5199 API Key");
+  if (!apiKey) throw new RequestError(400, "Enter an API Key");
   return { id: stored?.id ?? randomUUID(), name: field(body, "name", 60), baseUrl, apiKey };
 };
 var handle = async (req, res) => {
@@ -530,7 +530,7 @@ var handle = async (req, res) => {
     const body = await readBody(req);
     const config = readConfig();
     const relay = resolveRelay(body, config);
-    if (!relay.name) throw new RequestError(400, "\u8BF7\u586B\u5199\u4E2D\u8F6C\u7AD9\u540D\u79F0");
+    if (!relay.name) throw new RequestError(400, "Enter a relay name");
     const index = config.relays.findIndex((item) => item.id === relay.id);
     if (index >= 0) config.relays[index] = relay;
     else config.relays.push(relay);
@@ -539,7 +539,7 @@ var handle = async (req, res) => {
     json(res, 200, { relays: config.relays.map(publicRelay) });
   } else if (url.pathname === "/relays" && req.method === "DELETE") {
     const id = url.searchParams.get("id");
-    if (!id) throw new RequestError(400, "\u7F3A\u5C11\u4E2D\u8F6C\u7AD9\u7F16\u53F7");
+    if (!id) throw new RequestError(400, "Missing relay id");
     const config = readConfig();
     config.relays = config.relays.filter((relay) => relay.id !== id);
     writeConfig(config);
@@ -551,7 +551,7 @@ var server = http.createServer((req, res) => {
   void handle(req, res).catch((error) => {
     if (!res.headersSent && !res.destroyed) {
       json(res, error instanceof RequestError ? error.status : 500, {
-        error: error instanceof RequestError ? error.message : "\u672C\u5730\u670D\u52A1\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5"
+        error: error instanceof RequestError ? error.message : "The local service failed. Try again"
       });
     }
   });

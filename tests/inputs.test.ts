@@ -25,16 +25,21 @@ test('unknown money is not formatted as zero; long amounts have grouping', () =>
   assert.equal(formatBalance(12345.67, 'USD'), '$12,345.67');
 });
 test('expired reset dates ask for a refresh and unknown dates stay absent', () => {
-  assert.equal(formatReset(100, 'zh-CN', 200), '重置时间已到，请刷新');
+  assert.equal(formatReset(100, 'en-US', 200), 'Reset time reached. Refresh.');
   assert.equal(formatReset(null), null);
+});
+test('reset dates read in English for today and tomorrow', () => {
+  const now = new Date(2026, 9, 26, 12, 0, 0).getTime();
+  assert.equal(formatReset(new Date(2026, 9, 26, 15, 0).getTime(), 'en-US', now), 'Today 15:00 reset');
+  assert.equal(formatReset(new Date(2026, 9, 27, 9, 30).getTime(), 'en-US', now), 'Tomorrow 09:30 reset');
 });
 test('status reset dates show time only today and a date on later days', () => {
   const now = new Date(2026, 9, 26, 12, 0, 0).getTime();
-  assert.equal(formatStatusReset(new Date(2026, 9, 26, 15, 42).getTime(), 'zh-CN', now), '15:42');
-  const later = formatStatusReset(new Date(2026, 10, 1, 15, 52).getTime(), 'zh-CN', now);
-  assert.match(later ?? '', /11月1日/);
+  assert.equal(formatStatusReset(new Date(2026, 9, 26, 15, 42).getTime(), 'en-US', now), '15:42');
+  const later = formatStatusReset(new Date(2026, 10, 1, 15, 52).getTime(), 'en-US', now);
+  assert.match(later ?? '', /Nov 1/);
   assert.match(later ?? '', /15:52/);
-  assert.equal(formatStatusReset(now - 1, 'zh-CN', now), null);
+  assert.equal(formatStatusReset(now - 1, 'en-US', now), null);
 });
 test('panel parser preserves stale metadata and drops invalid numeric values', () => {
   const parsed = parseProvider({ id: 'one', name: 'Fixture', ok: false, stale: true, updatedAt: 100, balance: { value: NaN, label: 'invalid', unit: 'USD' } });

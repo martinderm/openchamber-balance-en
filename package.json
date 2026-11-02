@@ -1,10 +1,10 @@
 {
-  "name": "openchamber-balance",
-  "version": "0.2.10",
+  "name": "openchamber-balance-en",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "OpenChamber 余额与额度：清晰总览、中转站管理与可靠的手动刷新。",
+  "description": "OpenChamber balances and quotas: one clear overview, relay management and reliable manual refresh.",
   "openchamber": {
     "apiVersion": 1,
     "engines": {
@@ -13,13 +13,13 @@
     "contributes": {
       "panel": {
         "id": "balance",
-        "name": "余额",
+        "name": "Balance",
         "icon": "bank-card",
         "entry": "panel/index.html"
       },
       "statusSection": {
         "entry": "panel/section.html",
-        "title": "余额",
+        "title": "Balance",
         "height": 240
       },
       "service": {

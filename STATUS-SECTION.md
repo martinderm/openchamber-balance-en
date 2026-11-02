@@ -1,135 +1,135 @@
-# 工作状态分区 UI 规范
+# Work Status section UI specification
 
-核对日期：**2026-10-26**。适用对象：`openchamber-balance` 的工作状态分区（`contributes.statusSection`）。源码基准为本机 OpenChamber **2.5.2** 与 `@openchamber/sdk` **2.5.2**；宿主升级后应重新核对，不把本文当作永久 API 契约。
+Verified on **2026-10-26**. Applies to the Work Status section of `openchamber-balance` (`contributes.statusSection`). The source baseline is local OpenChamber **2.5.2** and `@openchamber/sdk` **2.5.2**; re-check after a host upgrade and do not treat this document as a permanent API contract.
 
-## 结论
+## Conclusion
 
-余额分区可以对齐内置「用量」的**正文行**，但无法只靠扩展接口对齐**标题行**：
+The Balance section can align its **body rows** with the built-in **Usage** section, but cannot align the **title row** through the extension API:
 
-- 内置用量标题行由宿主渲染，包含“最小窗口标签 + 百分比”摘要和一个图标刷新按钮。
-- 扩展的 `setStatusControls` 只支持文字按钮和选择器，没有摘要字段，也没有图标按钮。宿主组件会把扩展控件渲染成带内边距的文字 ghost 按钮。
-- 2.5.2 新增的 `contributes.statusSection.source` 由宿主直接绘制正文，但它的行类型没有 provider 品牌 logo、provider 名加粗或标题摘要，正文反而比当前 iframe 更远。因此继续保留 `entry`，不声明 `source`。
+- The built-in Usage title row is rendered by the host and contains a "smallest window label + percentage" summary and an icon refresh button.
+- The extension's `setStatusControls` supports only text buttons and selectors; there is no summary field and no icon button. The host component renders extension controls as padded ghost text buttons.
+- `contributes.statusSection.source`, added in 2.5.2, lets the host draw the body directly, but its row types have no provider brand logo, no bold provider name and no title summary, so the body would be further from the built-in Usage section than the current iframe. The extension therefore keeps `entry` and does not declare `source`.
 
-正文对齐以宿主内置用量实际使用的行组件为准：28px 固定行高、13px 文本、muted 数值、6px 圆角、8px 行内间距；标题行差异作为已知接口限制记录。
+Body alignment follows the row component actually used by the host's built-in Usage section: 28px fixed row height, 13px text, muted values, 6px radius, 8px inline spacing; title-row differences are recorded as a known API limitation.
 
-## 宿主结构基准
+## Host structure baseline
 
-| 宿主部分 | 2.5.2 行为 | 扩展应对 |
+| Host part | 2.5.2 behaviour | Extension response |
 | --- | --- | --- |
-| 分区外壳 | 宿主渲染标题、图标、折叠箭头和分区间距 | 不在正文重复标题 |
-| 标题操作 | `statusControls` 最多 4 个按钮/选择器，文字按钮由宿主渲染；不支持摘要或图标按钮 | 只放「刷新」「管理」短标签 |
-| 正文行 | 内置用量使用 `qs` 行：28px 高、13px 文本、muted 文本、6px 圆角、4px 内边距 | 用相同的行式结构，不用卡片 |
-| Provider 图标 | 内置用量用 provider logo；图片为 14px，亮色主题为原色/黑色，深色主题通过 `dark:invert` 变白 | 使用随包内嵌的同一来源图标，颜色用 foreground |
-| 分区高度 | 宿主按内容 `setHeight` 调整；frame 上限 320px | 不依赖固定高度，不预留空白 |
-| status frame | 宿主给 iframe 外层加 `mx-1`（4px 左右外边距）和 `rounded-md`，iframe 本身 `bg-transparent` | 正文不再加底色；行内边距设为 0，净缩进与 `qs` 的 `px-1` 一致 |
+| Section shell | The host renders the title, icon, collapse arrow and section spacing | Do not repeat the title in the body |
+| Title actions | `statusControls` supports at most 4 buttons/selectors, rendered as text buttons; no summary or icon buttons | Use only the short **Refresh** and **Manage** labels |
+| Body rows | Built-in Usage uses the `qs` row: 28px high, 13px text, muted text, 6px radius, 4px padding | Use the same row structure, not cards |
+| Provider icon | Built-in Usage uses the provider logo; images are 14px, original colour/black in the light theme and inverted to white in the dark theme | Use the same bundled source icons, coloured with foreground |
+| Section height | The host adjusts through `setHeight` by content; frame limit 320px | Do not depend on a fixed height and do not reserve blank space |
+| status frame | The host adds `mx-1` (4px left/right margin) and `rounded-md` to the iframe wrapper; the iframe itself is `bg-transparent` | Do not add a background to the body; set inline padding to 0 so the net indent matches `qs` `px-1` |
 
-参考源码位置（minified 名称只用于本次 2.5.2 核对，不是稳定导入路径）：
+Reference source locations (minified names are only for this 2.5.2 check, not stable import paths):
 
-- 内置「用量」分区：`web-dist` 中的 `E9t`；行组件 `qs`；标题外壳 `Xd`。
-- 扩展状态控件：`@openchamber/sdk` 的 `setStatusControls` / `onStatusControl`；宿主渲染组件 `e8t`。
-- 宿主 frame 外壳：`j8t`；iframe 状态背景由宿主设为 `bg-transparent`。
-- `statusSection.source`：SDK 2.5.2 的 `StatusSectionSource`、`GuestStatusView`、`guestStatusViewSchema`；宿主绘制组件 `k8t` / `w8t`。
-- Command Code 图标：宿主资源中的 `command-code.svg`（`provider-logos/command-code.svg` 的内嵌 data URL）。
-- StepFun 图标：`https://models.dev/logos/stepfun.svg`，宿主对无本地 logo 的 provider 使用同一来源。
+- Built-in Usage section: `E9t` in `web-dist`; row component `qs`; title shell `Xd`.
+- Extension status controls: `setStatusControls` / `onStatusControl` from `@openchamber/sdk`; host render component `e8t`.
+- Host frame shell: `j8t`; the iframe status background is set to `bg-transparent` by the host.
+- `statusSection.source`: SDK 2.5.2 `StatusSectionSource`, `GuestStatusView`, `guestStatusViewSchema`; host draw components `k8t` / `w8t`.
+- Command Code icon: `command-code.svg` from the host assets (inline data URL of `provider-logos/command-code.svg`).
+- StepFun icon: `https://models.dev/logos/stepfun.svg`, the same source the host uses for providers without a local logo.
 
-## 标题行
+## Title row
 
-1. 分区标题、图标和折叠箭头由宿主提供，扩展正文不要再放「余额」标题。
-2. 支持 `features.statusControls` 时，在 `host.onReady` 后用 `setStatusControls` 注册：
-   - `刷新`：`kind: "button"`，加载中禁用。
-   - `管理`：`kind: "button"`，未初始化时禁用。
-3. `onStatusControl` 中按 `id` 分发；刷新复用面板的强制刷新，管理复用 `openManager` 打开同一个余额侧栏。
-4. 控件状态变化先去重再发送，避免宿主频率限制；注册失败或宿主不支持时，才在正文顶部显示旧的工具栏。
-5. 不在标题行放「更新于」时间。时间留在完整面板；状态分区保持简洁标题。
+1. The section title, icon and collapse arrow come from the host; do not add another "Balance" title to the extension body.
+2. When `features.statusControls` is available, register with `setStatusControls` after `host.onReady`:
+   - `Refresh`: `kind: "button"`, disabled while loading.
+   - `Manage`: `kind: "button"`, disabled until initialized.
+3. Dispatch by `id` in `onStatusControl`; Refresh reuses the panel's forced refresh, Manage reuses `openManager` to open the same Balance side panel.
+4. De-duplicate control state changes before sending to avoid host rate limits; only when registration fails or the host does not support it, show the old toolbar at the top of the body.
+5. Do not put an "updated at" time in the title row. Keep the time in the full panel and the status section title compact.
 
-> 限制：扩展状态控件是宿主提供的文字按钮，不能复刻内置用量的「摘要 + 刷新图标」组合。不要为此自绘第二套标题行，也不要为了标题行改用 `source`。
+> Limitation: extension status controls are host-provided text buttons and cannot reproduce the built-in Usage "summary + refresh icon" combination. Do not draw a second title row for this and do not switch to `source` for the title row.
 
-## 正文行
+## Body rows
 
-统一使用扁平行，不使用卡片背景、边框、大号金额或进度条。
+Use flat rows uniformly: no card background, border, large amount or progress bar.
 
-| 项目 | 规格（对应宿主 `qs`） |
+| Item | Specification (matching host `qs`) |
 | --- | --- |
-| 行高 | `28px`，`min-height: 28px` |
-| 行内边距 | `0`；宿主 status frame 外层 `mx-1` 提供 4px，净缩进与 `qs` 的 `px-1` 一致 |
-| 行圆角 | `6px`（`rounded-md`） |
-| 行间距 | `0`；provider 之间不再加额外 margin |
-| 正文字号 | `13px`（`text-[0.8125rem]`） |
-| 行高 line-height | 继承 `.bx` 的 `1.5`；不再单独写 `1.45` |
-| 标签颜色 | `var(--oc-muted)` |
-| 数值颜色 | `var(--oc-muted)`，`tabular-nums` |
-| 数值字重 | `400`，不额外加粗 |
-| Provider 名称 | `13px`、`600`、`var(--oc-fg)` |
-| 重置时间 | `11px`、muted，跟在窗口标签后；今天只显示时间，其他日期显示短月日、星期和时间 |
-| Provider 图标 | `14px`、`var(--oc-fg)`，与名称间距 `8px`；不要用 muted |
-| 分区之间 | 交给宿主 `mt-5`（20px），正文不自加外边距 |
-| 背景 | 透明；不要用 `surface-muted` 或 `surface-background` 自绘底块 |
+| Row height | `28px`, `min-height: 28px` |
+| Row padding | `0`; the host status frame wrapper `mx-1` provides 4px, so the net indent matches `qs` `px-1` |
+| Row radius | `6px` (`rounded-md`) |
+| Row spacing | `0`; no extra margin between providers |
+| Body font size | `13px` (`text-[0.8125rem]`) |
+| line-height | Inherit `.bx` `1.5`; do not set `1.45` separately |
+| Label colour | `var(--oc-muted)` |
+| Value colour | `var(--oc-muted)`, `tabular-nums` |
+| Value weight | `400`, no extra bold |
+| Provider name | `13px`, `600`, `var(--oc-fg)` |
+| Reset time | `11px`, muted, after the window label; today shows the time only, other days show short month/day, weekday and time |
+| Provider icon | `14px`, `var(--oc-fg)`, 8px from the name; do not use muted |
+| Between sections | Controlled by the host `mt-5` (20px); the body adds no margin |
+| Background | Transparent; do not draw a `surface-muted` or `surface-background` block |
 
-行内结构：
+Row structure:
 
 ```text
-[provider 图标] Provider 名称                         [可选：状态]
-窗口标签  重置时间                                百分比
-窗口标签  重置时间                                百分比
-额度余额                                        金额
+[provider icon] Provider name                        [optional: status]
+Window label  Reset time                            Percentage
+Window label  Reset time                            Percentage
+Balance                                             Amount
 ```
 
-## 数据顺序与取舍
+## Data order and trade-offs
 
-1. 先渲染使用窗口，再渲染「额度余额」；与内置用量的顺序一致。
-2. Command Code 已显示 5 小时/每周/每月窗口时，不再显示「额度余额」；总额与月度额度重复。
-3. StepFun 没有窗口时保留「额度余额」。
-4. Provider 名称后的 plan（如 `GOAT`、`预付费`）不占状态分区文本，放在 provider 行的 `title` 提示中；完整面板仍显示 plan。
-5. 查询失败时：
-   - 没有余额/窗口：错误文字放在 provider 行右侧，与内置用量把 provider status 放在名称后一致；`role="alert"`，完整原因放 `title`。
-   - 已有历史数据：保留一条 muted 错误行，并标明“以上为上次成功结果”；这是余额扩展的显式 stale 提示，内置用量只用 tooltip，属于有意保留的差异。
-6. Provider 正常但没有余额、窗口时：把「已连接，但接口暂未提供余额或额度」放在 provider 行右侧，不再单独占一行；这是对内置用量 provider status 的近似。
-7. Provider 没有余额、窗口或错误时，不伪造数值，也不显示 0。
+1. Render usage windows first, then **Balance**; this matches the built-in Usage order.
+2. When Command Code already shows 5-hour, weekly or monthly windows, do not show **Balance**; the total would duplicate the monthly quota.
+3. Keep **Balance** for StepFun when there are no windows.
+4. The plan after the provider name (such as `GOAT` or `Prepaid`) does not take up status-section text; it goes into the `title` tooltip of the provider row. The full panel still shows the plan.
+5. When a query fails:
+   - Without balance/windows: place the error text on the right of the provider row, matching built-in Usage's provider status after the name; `role="alert"`, with the full reason in `title`.
+   - With historical data: keep a muted error row and state "showing the last successful result"; this is the Balance extension's explicit stale notice. Built-in Usage uses only a tooltip; the difference is intentional.
+6. When a provider is healthy but has no balance or windows: place "Connected, but the API does not provide a balance or quota yet" on the right of the provider row instead of a separate row; this approximates the built-in provider status.
+7. When a provider has no balance, windows or error, do not invent a value and do not show 0.
 
-## 图标
+## Icons
 
-- Command Code：使用宿主自带的 `command-code.svg`，内嵌到 `src/panel/provider-icons.ts`，不依赖网络。
-- StepFun：使用 models.dev 的 `stepfun.svg`，与宿主对无本地 logo 的 provider 的处理一致。
-- 图标使用 `currentColor`，颜色为 `var(--oc-fg)`；与宿主 logo 图片在亮色主题为黑色、深色主题反转为白色一致。不要再用 muted。
-- 未知 provider 不强行放通用图标；新增供应商时先确认宿主是否有同名 logo。
+- Command Code: use the host's `command-code.svg`, inlined in `src/panel/provider-icons.ts`, with no network dependency.
+- StepFun: use `stepfun.svg` from models.dev, matching the host's handling of providers without a local logo.
+- Icons use `currentColor` with `var(--oc-fg)`, matching the host logo images (black in the light theme, inverted to white in the dark theme). Do not use muted.
+- Do not force a generic icon onto an unknown provider; when adding a provider, first check whether the host has a matching logo.
 
-## 高度与窄栏
+## Height and narrow layout
 
-- 清单中的 `statusSection.height` 是初始提示，不保证最终高度；正文变化后继续用 `setHeight` 让宿主调整。
-- 280–320px 窄栏下保持单行省略：provider 名称、窗口标签、状态文字可截断，数值不换行。
-- 行内不要嵌套滚动区；长错误信息由外层分区滚动或截断。
+- `statusSection.height` in the manifest is an initial hint and does not guarantee the final height; keep using `setHeight` when the body changes.
+- In a 280–320px narrow layout, keep single-line ellipsis: provider name, window label and status text may truncate; values do not wrap.
+- Do not nest a scroll area inside a row; long error messages are scrolled or truncated by the outer section.
 
-## 2.5.2 `statusSection.source` 核对
+## 2.5.2 `statusSection.source` check
 
-2.5.2 新增 `statusSection.source: { path, interval? }`，由宿主定期 `GET` 扩展服务并绘制 `GuestStatusView`，不需要 iframe。它解决了 frame 背景、内边距和字体 fallback，但不适合本扩展：
+2.5.2 adds `statusSection.source: { path, interval? }`, which lets the host periodically `GET` the extension service and draw a `GuestStatusView` without an iframe. It solves frame background, padding and font fallback, but does not fit this extension:
 
-1. 行内容是 `line` / `note`，`line.icon` 只接受 Remixicon 名称；不能放 Command Code/StepFun 的品牌 SVG。
-2. 行标签统一为 muted 13px，不能把 provider 名称渲染成 `font-semibold` + foreground。
-3. 标题行仍由宿主 `Xd` + 文字控件绘制，`source` 也不能提供内置用量的摘要或图标刷新。
-4. `source` 只能声明一个 section；声明后支持它的宿主会优先使用 source，旧宿主才回退 `entry`，无法在同一宿主上按需选择。
-5. source 的轮询是宿主行为；本扩展目前没有定时上游刷新，虽然可以在服务端只返回缓存，但仍会引入一条额外的宿主轮询路径。
+1. Row content is `line` / `note`; `line.icon` accepts only Remixicon names, so Command Code/StepFun brand SVGs cannot be used.
+2. Row labels are uniformly muted 13px; provider names cannot be rendered as `font-semibold` + foreground.
+3. The title row is still drawn by the host `Xd` and text controls, so `source` still cannot provide the built-in Usage summary or icon refresh.
+4. `source` can declare only one section; hosts that support it prefer source, and only older hosts fall back to `entry`, so it cannot be chosen per host.
+5. Source polling is host behaviour; this extension has no timed upstream refresh today. Returning only the cache on the service side would still introduce an extra host polling path.
 
-因此保留 `entry` + `setStatusControls`。将来若宿主给 `GuestStatusView` 增加品牌图标/富文本/摘要，或给状态控件增加图标与摘要字段，再重新评估。
+Keep `entry` + `setStatusControls`. Re-evaluate if the host adds brand icons, rich text or summaries to `GuestStatusView`, or icons and summaries to status controls.
 
-## 实现位置
+## Implementation locations
 
-| 文件 | 职责 |
+| File | Responsibility |
 | --- | --- |
-| `src/panel/main.ts` | `IS_SECTION` 分支、`setStatusControls`、`renderStatusProvider`、窗口/余额行顺序、provider 行内状态 |
-| `src/panel/style.css` | `html[data-oc-surface="status"]` 下的透明背景、净 4px 缩进、行式布局和窄栏覆盖 |
-| `src/panel/format.ts` | 状态分区的重置时间格式（今天只显示时间） |
-| `src/panel/provider-icons.ts` | Command Code / StepFun 的内嵌 SVG |
-| `package.json` | `contributes.statusSection` 的标题、初始高度和入口 |
-| `panel/section.html` / `panel/section.js` | 构建后的状态分区入口与脚本；不手改产物 |
+| `src/panel/main.ts` | `IS_SECTION` branch, `setStatusControls`, `renderStatusProvider`, window/balance row order, inline provider status |
+| `src/panel/style.css` | Transparent background, net 4px indent, row layout and narrow-layout overrides under `html[data-oc-surface="status"]` |
+| `src/panel/format.ts` | Status-section reset time format (today shows the time only) |
+| `src/panel/provider-icons.ts` | Inline SVGs for Command Code / StepFun |
+| `package.json` | Title, initial height and entry of `contributes.statusSection` |
+| `panel/section.html` / `panel/section.js` | Built status-section entry and script; do not edit the artifacts by hand |
 
-## 验收清单
+## Acceptance checklist
 
-- [ ] 宿主支持状态控件时，标题行出现刷新/管理，正文没有第二套标题或工具栏。
-- [ ] 宿主不支持时，退回正文工具栏，仍能刷新和管理。
-- [ ] 行高 28px、正文 13px、provider 名称 600/foreground、数值 muted/tabular，无卡片/进度条/大号金额。
-- [ ] status iframe 背景透明，没有自绘的浅色底块；行内边距为 0，净缩进与宿主 `qs` 的 4px 一致。
-- [ ] Command Code 与 StepFun 使用对应官方图标，颜色为 foreground；未知 provider 不显示伪造图标。
-- [ ] 窗口行在余额行之前；重置时间 11px；今天只显示时间，其他日期显示短月日/星期/时间。
-- [ ] provider 之间没有额外 margin，分区间距由宿主控制。
-- [ ] 浅色/深色主题、280px 窄栏、加载中、查询失败和长名称下均可读。
-- [ ] `npm run typecheck`、`npm test` 通过；重载后核对真实宿主，不只依赖预览。
+- [ ] When the host supports status controls, Refresh/Manage appear in the title row and the body has no second title or toolbar.
+- [ ] When the host does not support them, the body toolbar returns and refresh/manage still work.
+- [ ] Row height 28px, body 13px, provider name 600/foreground, values muted/tabular, no cards/progress bars/large amounts.
+- [ ] The status iframe background is transparent with no self-drawn light block; row padding is 0 and the net indent matches the host `qs` 4px.
+- [ ] Command Code and StepFun use their official icons in foreground; unknown providers show no invented icon.
+- [ ] Window rows precede the balance row; reset time is 11px; today shows the time only, other days show short month/day, weekday and time.
+- [ ] No extra margin between providers; section spacing is controlled by the host.
+- [ ] Readable in light/dark themes, a 280px narrow layout, while loading, when a query fails and with long names.
+- [ ] `npm run typecheck` and `npm test` pass; verify against the real host after reloading, not only in the preview.

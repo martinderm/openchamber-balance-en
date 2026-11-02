@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="icon" href="data:,">
-  <title>余额 · OpenChamber 扩展预览</title>
+  <title>Balance · OpenChamber extension preview</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; background: #eeedeb; color: #484744; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
@@ -22,13 +22,13 @@
 </head>
 <body>
   <header>
-    <span>合成数据预览 · 不读取真实账户</span>
-    <button id="theme">切换主题</button>
-    <button id="narrow">切换宽度</button>
-    <button id="status">查看状态分区</button>
+    <span>Synthetic data preview · no real accounts</span>
+    <button id="theme">Toggle theme</button>
+    <button id="narrow">Toggle width</button>
+    <button id="status">Show status section</button>
   </header>
   <output id="audit" aria-live="polite"></output>
-  <div class="shell"><div class="caption">余额</div><iframe title="余额扩展"></iframe></div>
+  <div class="shell"><div class="caption">Balance</div><iframe title="Balance extension"></iframe></div>
   <script type="module" src="/preview.js"></script>
 </body>
 </html>

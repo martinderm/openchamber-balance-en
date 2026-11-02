@@ -1,4 +1,4 @@
-// OpenChamber "余额" extension — local service.
+// OpenChamber "Balance" extension — local service.
 //
 // Runs under the app's own Node runtime (ELECTRON_RUN_AS_NODE), bound to
 // 127.0.0.1, reachable only through the OpenChamber host proxy. It is the only
@@ -151,7 +151,7 @@ const readConfig = (): { relays: Relay[] } => {
     raw = fs.readFileSync(CONFIG_FILE, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { relays: [] };
-    throw new RequestError(500, '无法读取中转站配置，请检查文件权限');
+    throw new RequestError(500, 'Cannot read the relay configuration. Check the file permissions.');
   }
   try {
     const parsed = JSON.parse(raw) as { relays?: unknown };
@@ -160,7 +160,7 @@ const readConfig = (): { relays: Relay[] } => {
     if (!Array.isArray(relays) || !relays.every(isRelay)) throw new Error();
     return { relays };
   } catch {
-    throw new RequestError(500, '中转站配置格式有误，请修复 config.json 后重试；现有文件未修改');
+    throw new RequestError(500, 'The relay configuration is malformed. Fix config.json and try again; the existing file was not modified.');
   }
 };
 
@@ -172,7 +172,7 @@ const writeConfig = (config: { relays: Relay[] }): void => {
     fs.renameSync(temporary, CONFIG_FILE);
   } catch {
     try { fs.unlinkSync(temporary); } catch { /* No temporary file to remove. */ }
-    throw new RequestError(500, '保存失败，请检查配置目录的写入权限');
+    throw new RequestError(500, 'Saving failed. Check the write permission of the configuration directory.');
   }
 };
 
@@ -272,7 +272,7 @@ const moneyLabel = (value: number, unit: string): string => {
 
 /**
  * `individual-goat` reads as `GOAT`, `step-plan` as `PLAN`. Anything that is
- * not an id-shaped string (StepFun's 预付费, a relay's 钱包余额) is kept.
+ * not an id-shaped string (a plan name from a provider or relay) is kept.
  */
 const shortPlanLabel = (plan: string | null): string | null => {
   if (!plan) return null;
@@ -312,7 +312,7 @@ const fetchCommandCode = async (credential: Credential | null): Promise<Contribu
   };
 
   const whoami = await fetchJson('https://api.commandcode.ai/alpha/whoami', headers);
-  if (!whoami.ok) throw new Error(`Command Code whoami 返回 HTTP ${whoami.status}`);
+  if (!whoami.ok) throw new Error(`Command Code whoami returned HTTP ${whoami.status}`);
   const org = (whoami.body as { org?: { id?: unknown } | null } | null)?.org ?? null;
   const orgId = org && typeof org.id === 'string' ? org.id : null;
 
@@ -324,7 +324,7 @@ const fetchCommandCode = async (credential: Credential | null): Promise<Contribu
     fetchJson('https://api.commandcode.ai/alpha/billing/subscriptions', headers).catch(() => null),
     fetchJson('https://api.commandcode.ai/alpha/usage/summary', headers).catch(() => null),
   ]);
-  if (!credits.ok) throw new Error(`Command Code 账单接口返回 HTTP ${credits.status}`);
+  if (!credits.ok) throw new Error(`Command Code billing API returned HTTP ${credits.status}`);
 
   const body = credits.body as
     | {
@@ -346,8 +346,8 @@ const fetchCommandCode = async (credential: Credential | null): Promise<Contribu
 
   const monthlyCredits = asNumber(body?.credits?.monthlyCredits);
   const windows: UsageWindow[] = [];
-  const fiveHour = windowFromCounts('5h', '5 小时', body?.windowLimits?.fiveHour?.used, body?.windowLimits?.fiveHour?.cap, body?.windowLimits?.fiveHour?.resetAt);
-  const weekly = windowFromCounts('weekly', '每周', body?.windowLimits?.weekly?.used, body?.windowLimits?.weekly?.cap, body?.windowLimits?.weekly?.resetAt);
+  const fiveHour = windowFromCounts('5h', '5 hours', body?.windowLimits?.fiveHour?.used, body?.windowLimits?.fiveHour?.cap, body?.windowLimits?.fiveHour?.resetAt);
+  const weekly = windowFromCounts('weekly', 'Weekly', body?.windowLimits?.weekly?.used, body?.windowLimits?.weekly?.cap, body?.windowLimits?.weekly?.resetAt);
   if (fiveHour) windows.push(fiveHour);
   if (weekly) windows.push(weekly);
 
@@ -357,15 +357,15 @@ const fetchCommandCode = async (credential: Credential | null): Promise<Contribu
     const cap = periodSpent + monthlyCredits;
     if (cap > 0) {
       const round = (value: number): string => (Math.round(value * 100) / 100).toString();
-      windows.push(makeWindow('monthly', '每月', (periodSpent / cap) * 100, periodEnd, `${round(periodSpent)} / ${round(cap)}`));
+      windows.push(makeWindow('monthly', 'Monthly', (periodSpent / cap) * 100, periodEnd, `${round(periodSpent)} / ${round(cap)}`));
     }
   }
 
   const planId = typeof subscriptionData?.planId === 'string' ? subscriptionData.planId : null;
   return {
-    plan: shortPlanLabel(planId) ?? (org ? '组织' : null),
+    plan: shortPlanLabel(planId) ?? (org ? 'Organization' : null),
     windows,
-    balance: makeBalance(monthlyCredits, '积分'),
+    balance: makeBalance(monthlyCredits, 'credits'),
   };
 };
 
@@ -375,16 +375,16 @@ const fetchStepfun = async (credential: Credential | null): Promise<Contribution
     Accept: 'application/json',
     Authorization: `Bearer ${credential.key}`,
   });
-  if (!answer.ok) throw new Error(`StepFun 账户接口返回 HTTP ${answer.status}`);
+  if (!answer.ok) throw new Error(`StepFun account API returned HTTP ${answer.status}`);
   const body = answer.body as { balance?: unknown; total_cash_balance?: unknown; total_voucher_balance?: unknown } | null;
   const total = asNumber(body?.balance);
   const cash = asNumber(body?.total_cash_balance);
   const voucher = asNumber(body?.total_voucher_balance);
   const parts: string[] = [];
-  if (cash !== null) parts.push(`现金 ¥${cash.toFixed(2)}`);
-  if (voucher !== null) parts.push(`代金券 ¥${voucher.toFixed(2)}`);
+  if (cash !== null) parts.push(`Cash ¥${cash.toFixed(2)}`);
+  if (voucher !== null) parts.push(`Voucher ¥${voucher.toFixed(2)}`);
   return {
-    plan: '预付费',
+    plan: 'Prepaid',
     balance: makeBalance(total, 'CNY'),
     detail: parts.length > 0 ? parts.join(' · ') : null,
   };
@@ -398,14 +398,14 @@ const parseSub2Api = (body: Record<string, unknown>): Contribution => {
 
   const quota = body.quota as { used?: unknown; limit?: unknown; reset_at?: unknown } | undefined;
   if (quota && typeof quota === 'object') {
-    const window = windowFromCounts('quota', '额度', quota.used, quota.limit, quota.reset_at);
+    const window = windowFromCounts('quota', 'Quota', quota.used, quota.limit, quota.reset_at);
     if (window) windows.push(window);
   }
 
   const subscription = body.subscription as { used?: unknown; limit?: unknown; reset_at?: unknown; used_percent?: unknown } | undefined;
   if (subscription && typeof subscription === 'object') {
     const percent = asNumber(subscription.used_percent);
-    if (percent !== null) windows.push(makeWindow('subscription', '订阅', percent, subscription.reset_at));
+    if (percent !== null) windows.push(makeWindow('subscription', 'Subscription', percent, subscription.reset_at));
   }
 
   return {
@@ -417,11 +417,11 @@ const parseSub2Api = (body: Record<string, unknown>): Contribution => {
 
 const parseDashboardBilling = (subscription: Record<string, unknown>, usage: Record<string, unknown> | null): Contribution => {
   const limit = asNumber(subscription.hard_limit_usd) ?? asNumber(subscription.system_hard_limit_usd);
-  if (limit === null) throw new Error('无法读取 hard_limit_usd');
+  if (limit === null) throw new Error('Could not read hard_limit_usd');
   const usedCents = usage ? asNumber(usage.total_usage) : null;
   const used = usedCents === null ? null : usedCents / 100;
-  const windows: UsageWindow[] = used === null ? [] : [makeWindow('billing', '额度', limit > 0 ? (used / limit) * 100 : 0, null, `$${used.toFixed(2)} / $${limit.toFixed(2)}`)];
-  return { plan: '按量付费', balance: makeBalance(used === null ? null : limit - used, 'USD'), windows, detail: used === null ? '接口未提供已用量，暂无法计算剩余余额' : null };
+  const windows: UsageWindow[] = used === null ? [] : [makeWindow('billing', 'Quota', limit > 0 ? (used / limit) * 100 : 0, null, `$${used.toFixed(2)} / $${limit.toFixed(2)}`)];
+  return { plan: 'Pay as you go', balance: makeBalance(used === null ? null : limit - used, 'USD'), windows, detail: used === null ? 'The API did not provide usage, so the remaining balance cannot be calculated' : null };
 };
 
 const fetchRelay = async (relay: Relay): Promise<Contribution> => {
@@ -464,12 +464,12 @@ const fetchRelay = async (relay: Relay): Promise<Contribution> => {
       return {
         plan: 'New API',
         balance: makeBalance(remaining / 500_000, 'USD'),
-        detail: total !== null ? `总额度 $${(total / 500_000).toFixed(2)}` : null,
+        detail: total !== null ? `Total quota $${(total / 500_000).toFixed(2)}` : null,
       };
     }
   }
 
-  throw new Error([usage.status, subscription.status, newApi.status].includes(401) ? '认证失败，请检查 API Key 是否有效' : [usage.status, subscription.status, newApi.status].includes(403) ? '当前 Key 没有查询余额的权限' : '无法识别余额接口，请检查服务地址及站点是否支持余额查询');
+  throw new Error([usage.status, subscription.status, newApi.status].includes(401) ? 'Authentication failed. Check that the API Key is valid' : [usage.status, subscription.status, newApi.status].includes(403) ? 'This Key is not allowed to query balances' : 'Unrecognized balance API. Check the service URL and whether the site supports balance queries');
 };
 
 // ---------------------------------------------------------------------------
@@ -518,9 +518,9 @@ const buildBalances = async (previous: Provider[]): Promise<BalancesResult> => {
 const balanceCache = createBalanceCache(buildBalances);
 
 const describeError = (error: unknown): string => {
-  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return '查询超时，请稍后刷新';
-  if (error instanceof TypeError) return '无法连接服务，请检查网络或服务地址';
-  return error instanceof Error ? error.message : '查询失败，请稍后重试';
+  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return 'The query timed out. Refresh in a moment';
+  if (error instanceof TypeError) return 'Cannot reach the service. Check the network or the service URL';
+  return error instanceof Error ? error.message : 'The query failed. Try again in a moment';
 };
 
 // ---------------------------------------------------------------------------
@@ -543,39 +543,39 @@ const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =
       if (size > 64 * 1024) {
         failed = true;
         chunks.length = 0;
-        reject(new RequestError(413, '提交内容过大，请缩短字段后重试'));
+        reject(new RequestError(413, 'The request is too large. Shorten the fields and try again'));
       } else chunks.push(chunk);
     });
-    req.on('error', () => reject(new RequestError(400, '请求中断，请重试')));
+    req.on('error', () => reject(new RequestError(400, 'The request was interrupted. Try again')));
     req.on('end', () => {
       if (failed) return;
       try {
         const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
         resolve(parsed as Record<string, unknown>);
-      } catch { reject(new RequestError(400, '请求内容必须是有效的 JSON 对象')); }
+      } catch { reject(new RequestError(400, 'The request body must be a valid JSON object')); }
     });
   });
 
 const publicRelay = (relay: Relay) => ({ id: relay.id, name: relay.name, baseUrl: relay.baseUrl, hasKey: relay.apiKey.length > 0 });
 const field = (body: Record<string, unknown>, key: string, max: number): string => {
   const value = typeof body[key] === 'string' ? body[key].trim() : '';
-  if (value.length > max) throw new RequestError(400, `${key} 长度超出限制`);
+  if (value.length > max) throw new RequestError(400, `${key} exceeds the length limit`);
   return value;
 };
 const resolveRelay = (body: Record<string, unknown>, config: { relays: Relay[] }): Relay => {
   const id = field(body, 'id', 128);
   const stored = id ? config.relays.find((relay) => relay.id === id) : undefined;
-  if (id && !stored) throw new RequestError(404, '此中转站已移除，请重新打开管理页面');
+  if (id && !stored) throw new RequestError(404, 'This relay was removed. Reopen the management page');
   let baseUrl: string;
   try { baseUrl = normalizeRelayUrl(field(body, 'baseUrl', 2048)); }
   catch (error) { throw new RequestError(400, describeError(error)); }
   const typedKey = field(body, 'apiKey', 4096);
   if (!typedKey && stored && changesRelayOrigin(stored.baseUrl, baseUrl)) {
-    throw new RequestError(400, '更换站点地址时，请重新填写该站点的 API Key');
+    throw new RequestError(400, 'When changing the site URL, enter that site’s API Key again');
   }
   const apiKey = typedKey || stored?.apiKey || '';
-  if (!apiKey) throw new RequestError(400, '请填写 API Key');
+  if (!apiKey) throw new RequestError(400, 'Enter an API Key');
   return { id: stored?.id ?? randomUUID(), name: field(body, 'name', 60), baseUrl, apiKey };
 };
 
@@ -601,7 +601,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     const body = await readBody(req);
     const config = readConfig();
     const relay = resolveRelay(body, config);
-    if (!relay.name) throw new RequestError(400, '请填写中转站名称');
+    if (!relay.name) throw new RequestError(400, 'Enter a relay name');
     const index = config.relays.findIndex((item) => item.id === relay.id);
     if (index >= 0) config.relays[index] = relay;
     else config.relays.push(relay);
@@ -610,7 +610,7 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     json(res, 200, { relays: config.relays.map(publicRelay) });
   } else if (url.pathname === '/relays' && req.method === 'DELETE') {
     const id = url.searchParams.get('id');
-    if (!id) throw new RequestError(400, '缺少中转站编号');
+    if (!id) throw new RequestError(400, 'Missing relay id');
     const config = readConfig();
     config.relays = config.relays.filter((relay) => relay.id !== id);
     writeConfig(config);
@@ -623,7 +623,7 @@ const server = http.createServer((req, res) => {
   void handle(req, res).catch((error: unknown) => {
     if (!res.headersSent && !res.destroyed) {
       json(res, error instanceof RequestError ? error.status : 500, {
-        error: error instanceof RequestError ? error.message : '本地服务处理失败，请重试',
+        error: error instanceof RequestError ? error.message : 'The local service failed. Try again',
       });
     }
   });

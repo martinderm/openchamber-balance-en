@@ -1,20 +1,19 @@
-# openchamber-balance
+# openchamber-balance-en
 
-English | [简体中文](#简体中文)
-
-## English
+English fork of [chenyuhao0628/openchamber-balance](https://github.com/chenyuhao0628/openchamber-balance). The upstream extension is Chinese-only; this fork keeps its behaviour and code structure but ships an English interface and documentation.
 
 **Balance** brings AI service balances, quotas and reset times into one side panel and a compact Work Status section. It supports Command Code, StepFun and custom relay endpoints, keeps the last successful result when a refresh fails, and uses manual refresh instead of background polling.
 
-### Highlights
+## Highlights
 
 - Command Code, StepFun and custom relay balances in one overview.
 - Used quota, remaining quota and reset time; amounts are right-aligned and currencies stay separate.
 - Relay management with a connection test before saving.
 - Cached results, merged concurrent refreshes and immediate cache invalidation after a relay change.
 - Light, dark and narrow layouts that follow the host theme.
+- Interface text is English; numbers and dates follow the host locale.
 
-### Screenshot
+## Screenshot
 
 <img src="docs/screenshots/panel.jpg" alt="Balance panel" width="420">
 
@@ -24,113 +23,69 @@ English | [简体中文](#简体中文)
 
 *The compact Work Status section.*
 
-### Install
+## Install
 
 In OpenChamber, open **Settings → Extensions → Add extension** and paste:
 
 ```text
-https://github.com/chenyuhao0628/openchamber-balance
+https://github.com/martinderm/openchamber-balance-en
 ```
 
-Requires OpenChamber **1.24.0 or newer**; tested on 2.5.2. The extension runs a local service on `127.0.0.1` and checks the host Bearer token. Saved relay keys are never returned by the list or balance APIs.
+Requires OpenChamber **1.24.0 or newer**; tested on 2.5.3. The extension runs a local service on `127.0.0.1` and checks the host Bearer token. Saved relay keys are never returned by the list or balance APIs.
 
-> The panel UI is currently Chinese. The full Chinese documentation is below.
+The host checks the `version` field in the repository's root `package.json` for updates. Only Git URL installs update automatically; folder and zip installs must be replaced manually.
 
----
+## Supported data
 
-## 简体中文
-
-OpenChamber 余额扩展，在**工作状态分区**与右侧「**余额**」面板中汇总 AI 服务的余额、额度和重置时间。
-
-当前版本 **0.2.10**，本说明于 **2026-10-26** 对照源码和本机宿主核对。清单声明宿主版本 `>=1.24.0`，SDK 依赖为 **2.5.2**；这些声明不等于已测试所有宿主版本。
-
-## 使用体验
-
-0.2.10 以宿主 **2.5.2** 的源码为基准，继续对齐工作状态分区正文：去掉 status iframe 自绘的浅色底块；抵消宿主 frame 的 4px 外边距后保持与内置「用量」相同的净 4px 缩进；provider 图标改用 foreground；今天重置只显示时间；无数据或失败状态移到 provider 行右侧。完整侧栏面板保持原有总览与中转站管理。
-
-0.2.10 同时核对了 2.5.2 新增的 `contributes.statusSection.source`。该接口由宿主直接绘制正文，但行模型只接受 Remixicon 图标和普通 muted 标签，不能保留品牌 logo、provider 名加粗或标题摘要；改用 source 会让正文离内置用量更远，因此继续保留 `entry` frame。源码对照结论和不可对齐项见[工作状态分区 UI 规范](STATUS-SECTION.md)。
-
-0.2.9 将工作状态分区改为紧凑行式布局，使用 13px 标签/数值和 28px 行高，去掉大号金额、卡片边框与进度条，并让刷新/管理进入分区标题行。
-
-0.2.2 进一步接入项目共享的 `ui/native.css`，统一基础主题、焦点、字号与减少动画规则；图标使用宿主已支持的 `bank-card`，避免未识别图标回退为默认扩展图标。业务接口和服务逻辑保持上一版行为。
-
-- 默认打开「总览」：服务名称、余额、已用额度与重置时间按固定层次展示，金额右对齐；不同币种分别显示。
-- 「中转站」独立管理连接，点击添加或编辑才出现表单，保存后返回总览。
-- 跟随 OpenChamber 的字体、色彩和控件风格，适配浅色、深色和窄侧栏。方向键可切换页签，Enter 可提交表单。
-- 工作状态分区正文与内置「用量」使用相同的行式布局、字号、行高和图标尺寸；标题行只能使用宿主提供的文字控件，无法复刻内置用量的“摘要 + 图标刷新”。刷新/管理位于标题行；管理入口复用完整余额侧栏。无项目会话可直接点击右侧「余额」图标；原版宿主 2.4.0 的工作状态「管理」入口仍无响应，该限制暂时保留，原因见[已知限制](#已知限制)。
-- 刷新失败时保留上次成功数据，并明确显示“上次余额”、错误原因和成功时间；未知余额显示 `—`。
-
-工作状态分区的结构、字体、图标、数据顺序和宿主 iframe 限制见[工作状态分区 UI 规范](STATUS-SECTION.md)。
-
-### 与内置「用量」的已知差异
-
-- 标题行：内置用量显示最小窗口摘要和图标刷新；扩展状态控件只有文字按钮/选择器，没有摘要和图标按钮。这是接口限制。
-- 失败与无数据：查询失败且已有历史数据时，余额分区保留一条 muted 错误行并标明上次成功时间；内置用量主要依赖 provider 行 tooltip。保留显式提示是为了满足余额扩展的 stale 规则。
-- Provider 图标：仅对已支持的 Command Code、StepFun 使用品牌图标；自定义中转站没有可映射的宿主 logo，不伪造通用品牌图标。
-
-## 支持的数据
-
-| 供应商 | 当前实现的数据来源 | 展示内容 |
+| Provider | Data source used today | What is shown |
 | --- | --- | --- |
-| Command Code | `whoami`、`billing/credits`；补充查询 `billing/subscriptions` 与 `usage/summary` | 剩余积分、5 小时/每周额度；数据完整时展示推算的月度使用比例及套餐 |
-| StepFun（含 step-plan） | `GET https://api.stepfun.com/v1/accounts` | 总余额、现金和代金券余额 |
-| 自定义中转站 | 依次识别 `/v1/usage`、dashboard billing、`/api/usage/token/` | 接口可提供的余额、订阅或用量信息 |
+| Command Code | `whoami`, `billing/credits`; optional `billing/subscriptions` and `usage/summary` | Remaining credits, 5-hour and weekly quotas; a derived monthly usage ratio and plan when the data is complete |
+| StepFun (including step-plan) | `GET https://api.stepfun.com/v1/accounts` | Total balance, cash and voucher balance |
+| Custom relay | Tries `/v1/usage`, dashboard billing and `/api/usage/token/` in order | Whatever balance, subscription or usage data the API provides |
 
-当前源码**没有内置 OpenCode Go 查询**。Command Code 的月度总额由本期已用与剩余积分相加得到，不应解读成供应商明确返回的固定套餐额度。中转站兼容性取决于实际返回字段，详见本页“支持的数据”与“凭据如何使用”。
+There is **no built-in OpenCode Go query**. Command Code's monthly total is the sum of usage this period and remaining credits; it is not a fixed allowance explicitly returned by the provider. Relay compatibility depends on the fields actually returned.
 
-没有可用凭据的内置供应商不展示；已配置但查询失败的供应商单独显示错误，不阻止其他供应商显示。
+Providers without credentials are not shown; a configured provider whose query fails is shown with its own error and does not hide the others.
 
-## 安装与重载
+## Install from a folder (development)
 
-### 从 GitHub 安装（可自动更新）
+After the first checkout, run `npm ci`, `npm run typecheck` and `npm test` to build the panel and service scripts, then install:
 
-在 OpenChamber **设置 → 扩展 → 添加扩展** 中粘贴：
+1. In OpenChamber, choose **Settings → Extensions → Add from folder**.
+2. Select this `openchamber-balance-en` directory.
+3. Grant the local service when the host asks; the service runs with the current user's permissions.
+4. Open the **Balance** side panel or the **Balance** Work Status section.
 
-```text
-https://github.com/chenyuhao0628/openchamber-balance
-```
+The verified UI reload entry is **OpenChamber menu → Reload interface**. It reloads the interface only and may keep the old local service. After service changes, disable and re-enable **Settings → Extensions → Balance**, then reload the interface. `npm run watch` only builds; it does not restart the host service.
 
-设置页会按仓库根 `package.json` 的 `version` 检查更新。有新版本时，卡片会显示「更新」。只有 Git URL 安装会自动更新；文件夹和 zip 安装需要手动替换。
+Uninstall through the host's extension settings; clean up configuration data separately.
 
-### 从文件夹安装（开发）
+## Refresh behaviour
 
-首次检出源码后，先在本扩展目录执行 `npm ci`、`npm run typecheck` 和 `npm test` 生成面板与服务脚本，再安装：
+- **No timed background refresh.** The service queries upstream when it receives the first balance request, then caches the result; switching sessions or reopening the panel reuses the cache.
+- **Refresh** forces a query; concurrent queries for the same configuration version are merged, and existing results stay visible while refreshing.
+- Saving or removing a relay invalidates the cache immediately; an older in-flight request cannot bring back the previous configuration. The panel then queries balances again.
+- A service restart drops the in-memory cache. Panels do not broadcast to each other, so other open panels need a reload or Refresh.
+- After editing the configuration file directly, reload the extension service; the file is not watched, and a restart clears historical balances.
 
-1. 在 OpenChamber 的 **设置 → 扩展** 中选择从文件夹添加。
-2. 选择此 `openchamber-balance` 目录。
-3. 按宿主提示授权本地服务；服务以当前用户权限运行。
-4. 打开「余额」侧栏，或查看工作状态中的「余额」分区。
+## Managing relays
 
-本机已验证的界面重载入口为 **OpenChamber 菜单 → 重新加载界面**。它只重载界面，可能保留旧本地服务。服务代码更新后，在 **设置 → 扩展 → 余额** 中先禁用、再启用，然后重新加载界面；本次按此方式加载了 v0.2.0 的界面和服务。`npm run watch` 只负责构建，不自动重启宿主服务。
+Switch to **Relays** in the Balance side panel. The Work Status section only shows a summary and has no management form.
 
-卸载从宿主扩展设置中移除，配置数据的清理应另行确认。
+- **Add:** select **Add relay**, enter a name, service URL and API Key. **Test connection** queries upstream and explicitly states that nothing has been saved yet.
+- **Edit:** leave the key blank to keep the stored key. If the protocol, host or port changes, enter the new site's key so the old key is never sent to a different site.
+- **Remove:** select **Remove** and confirm inline. The local entry is deleted and the balance list updates.
+- **Service URL:** accepts `relay.example.com`, `https://relay.example.com` or `https://relay.example.com/v1/`, normalized to `https://relay.example.com`; custom proxy paths are preserved. The URL must not contain credentials, query parameters or a fragment.
+- **Drafts:** switching tabs or themes keeps the current input. A successful save or Cancel clears the key from the form. Closing or reloading the interface does not keep a draft.
 
-## 刷新方式
-
-- **没有定时自动刷新。** 服务进程第一次收到余额请求时查询上游，随后缓存结果；切换会话或再次打开面板复用缓存。
-- 点击「刷新」会强制查询；同一配置版本下的并发查询会合并，刷新过程中保留已有结果。
-- 保存或移除中转站时，服务立即使缓存失效，旧的进行中请求也不能重新带回旧配置；该面板随后重新查询余额。
-- 服务重启会丢失内存缓存。各面板没有实时广播同步，其他已打开面板需要再次加载或点击刷新。
-- 直接编辑磁盘配置后，应重新加载扩展服务；文件没有自动监听，重启还会清除旧账户的历史余额。
-
-## 管理中转站
-
-在右侧「余额」面板切换到「中转站」。工作状态分区只显示摘要，不提供管理表单。
-
-- **新增**：点击「添加中转站」，填写名称、服务地址和 API Key。可先「测试连接」；测试会请求上游，成功提示中明确说明尚未保存。
-- **编辑**：Key 留空表示继续使用已保存的 Key。如果更换协议、主机或端口，需填写新站点的 Key，避免把原 Key 发往其他站点。
-- **移除**：点击「移除」后就地确认，可取消。确认后删除本地配置项并更新余额列表。
-- **服务地址**：接受 `relay.example.com`、`https://relay.example.com` 或 `https://relay.example.com/v1/`，统一为 `https://relay.example.com`；自定义代理路径保留。地址不能包含账号密码、查询参数或锚点。
-- **草稿**：切换页签或主题保留正在输入的内容；保存成功或取消会清空表单中的 Key。关闭或重载界面不保留草稿。
-
-也可手动维护 `~/.config/openchamber/balance/config.json`，结构如下；这里的 Key 只是占位符：
+You can also maintain `~/.config/openchamber/balance/config.json` manually; the key below is a placeholder:
 
 ```json
 {
   "relays": [
     {
       "id": "relay-example",
-      "name": "示例中转站",
+      "name": "Example relay",
       "baseUrl": "https://relay.example.com",
       "apiKey": "REPLACE_WITH_YOUR_API_KEY"
     }
@@ -138,22 +93,22 @@ https://github.com/chenyuhao0628/openchamber-balance
 }
 ```
 
-服务写入配置时通过临时文件原子替换，文件权限为 `0600`。配置损坏或无法读取时会报错，不会静默覆盖为一个空列表。手工创建文件时需自行确保相同权限。
+The service writes configuration through an atomic temporary-file replace with mode `0600`. A corrupt or unreadable file raises an error instead of being silently replaced with an empty list. Ensure the same permissions when creating the file by hand.
 
-## 凭据如何使用
+## How credentials are used
 
-Command Code 和 StepFun 优先从 OpenCode SQLite 凭据表只读加载；数据库不可用时尝试旧版 `auth.json`。自定义中转站使用上面的本地配置文件。
+Command Code and StepFun credentials are loaded read-only from the OpenCode SQLite credential table; if the database is unavailable, the legacy `auth.json` is tried. Custom relays use the local configuration file above.
 
-服务不会通过列表和余额接口回传已保存的 Key，只返回 `hasKey` 等元数据。用户新输入的 Key 会暂时存在于面板表单中，再经宿主代理提交给本地服务；供应商请求由服务执行。不要将这个设计描述为“面板永远接触不到密钥”。
+The service never returns stored keys through the list or balance APIs; it only returns metadata such as `hasKey`. A newly entered key exists briefly in the panel form and is submitted to the local service through the host proxy; provider requests are executed by the service. Do not describe this design as "the panel never touches the key".
 
-## 已知限制
+## Known limitations
 
-- 无项目会话中，工作状态「管理」入口可能无响应；请直接点击右侧「余额」图标。
-- 项目路径含中文等字符时，宿主文件请求可能失败；可改用无项目会话。
+- In a session without a project, the Work Status **Manage** entry may not respond; open the **Balance** icon on the right instead.
+- Host file requests can fail when a project path contains non-ASCII characters; use a session without a project as a workaround.
 
-## 开发
+## Development
 
-在本扩展目录执行：
+Run in this extension directory:
 
 ```sh
 npm ci
@@ -161,23 +116,34 @@ npm run typecheck
 npm test
 ```
 
-| 源文件 | 职责/产物 |
+| Source file | Responsibility / output |
 | --- | --- |
-| `src/panel/main.ts` / `style.css` | 双入口的交互与宿主主题样式 |
-| `src/panel/data.ts` / `format.ts` | 防御性响应解析、金额与日期格式化 |
-| `src/service/main.ts` / `cache.ts` | 本地服务、供应商适配、配置及缓存失效 |
-| `src/shared/` | 共享数据类型、地址规范化 |
-| `panel/index.html` / `panel/section.html` | 两种面板入口 |
-| `scripts/build.mjs` | esbuild 构建与 watch 模式 |
-| `package.json` 的 `openchamber` 字段 | panel、statusSection、service 清单 |
-| `tests/` | Node 单元测试和隔离 HTTP 集成测试 |
+| `src/panel/main.ts` / `style.css` | Interaction for both entry points and host theme styles |
+| `src/panel/data.ts` / `format.ts` | Defensive response parsing, amount and date formatting |
+| `src/service/main.ts` / `cache.ts` | Local service, provider adapters, configuration and cache invalidation |
+| `src/shared/` | Shared types and URL normalization |
+| `panel/index.html` / `panel/section.html` | The two panel entry points |
+| `scripts/build.mjs` | esbuild build and watch mode |
+| `package.json` `openchamber` field | Panel, statusSection and service manifest |
+| `tests/` | Node unit tests and isolated HTTP integration tests |
 
-`npm test` 自动先构建，再运行 22 项回归测试；单独构建使用 `npm run build`，持续构建使用 `npm run watch`。`npm run preview` 只在 `127.0.0.1` 服务构建产物，使用合成供应商数据，不读取真实凭据或余额。CSS 编译进两份面板脚本，不依赖外部样式网络请求。
+`npm test` builds first, then runs the regression suite. Use `npm run build` for a single build and `npm run watch` for continuous builds. `npm run preview` serves the built artifacts on `127.0.0.1` with synthetic provider data and never reads real credentials or balances. CSS is compiled into both panel bundles; no external style requests are made.
 
-构建以退出码为准：失败时旧产物可能仍存在。完整的修改、验证、版本与重载步骤见本页“开发”与“安装与重载”。
+The exit code is authoritative: on failure, old artifacts may still be present.
+
+## Keeping the fork in sync with upstream
+
+The fork is a public GitHub fork. Keep the upstream remote and merge rather than re-translating by hand:
+
+```sh
+git fetch upstream
+git merge upstream/main
+npm ci
+npm test
+```
+
+`tests/english.test.ts` fails when a merge brings Chinese text into `src/`, `panel/`, `scripts/`, `service/`, `ui/` or `package.json`. Resolve those files by keeping upstream logic and translating only the new or changed strings. Documentation conflicts are expected because upstream keeps its docs in Chinese.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
-
-返回[本仓库首页](README.md)。
+MIT. See [LICENSE](LICENSE). The original copyright notice is retained; this fork adds English interface copy and documentation.

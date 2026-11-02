@@ -2,6 +2,7 @@ const params = new URLSearchParams(location.search);
 let dark = params.get('theme') === 'dark';
 let section = params.get('surface') === 'status';
 let width = Number(params.get('width') || 400);
+let height = Number(params.get('height') || (section ? 260 : 820));
 
 const frame = document.querySelector('iframe');
 const shell = document.querySelector('.shell');
@@ -48,10 +49,10 @@ const balances = {
       ok: true,
       plan: 'Pro',
       balance: { value: 42.5, label: 'Balance', unit: 'USD' },
-      detail: '本期已用与剩余积分',
+      detail: 'Used and remaining credits this period',
       windows: [
-        { key: 'five-hour', label: '5 小时额度', usedPercent: 63, remainingPercent: 37, resetAt: now + 2 * 60 * 60 * 1000, resetAtText: null, detail: '剩余 37%' },
-        { key: 'weekly', label: '每周额度', usedPercent: 41, remainingPercent: 59, resetAt: now + 3 * 24 * 60 * 60 * 1000, resetAtText: null, detail: '剩余 59%' },
+        { key: 'five-hour', label: '5-hour quota', usedPercent: 63, remainingPercent: 37, resetAt: now + 2 * 60 * 60 * 1000, resetAtText: null, detail: '37% remaining' },
+        { key: 'weekly', label: 'Weekly quota', usedPercent: 41, remainingPercent: 59, resetAt: now + 3 * 24 * 60 * 60 * 1000, resetAtText: null, detail: '59% remaining' },
       ],
       updatedAt: now,
       stale: false,
@@ -62,20 +63,20 @@ const balances = {
       ok: true,
       plan: 'step-plan',
       balance: { value: 128.6, label: 'Balance', unit: 'CNY' },
-      detail: '现金 ¥88.60 · 代金券 ¥40.00',
+      detail: 'Cash ¥88.60 · Voucher ¥40.00',
       windows: [],
       updatedAt: now,
       stale: false,
     },
     {
       id: 'relay:demo',
-      name: '示例中转站',
+      name: 'Example relay',
       ok: true,
       plan: null,
       balance: { value: 18.25, label: 'Balance', unit: 'USD' },
-      detail: '订阅用量 42%',
+      detail: 'Subscription usage 42%',
       windows: [
-        { key: 'monthly', label: '本月用量', usedPercent: 42, remainingPercent: 58, resetAt: now + 18 * 24 * 60 * 60 * 1000, resetAtText: null, detail: '订阅额度' },
+        { key: 'monthly', label: 'Monthly usage', usedPercent: 42, remainingPercent: 58, resetAt: now + 18 * 24 * 60 * 60 * 1000, resetAtText: null, detail: 'Subscription quota' },
       ],
       updatedAt: now,
       stale: false,
@@ -85,7 +86,7 @@ const balances = {
 
 const relays = {
   relays: [
-    { id: 'demo', name: '示例中转站', baseUrl: 'https://relay.example.com', hasKey: true },
+    { id: 'demo', name: 'Example relay', baseUrl: 'https://relay.example.com', hasKey: true },
   ],
 };
 
@@ -95,7 +96,7 @@ const ready = () => frame.contentWindow.postMessage({
   type: 'ready',
   payload: {
     theme: { mode: dark ? 'dark' : 'light', tokens: tokens(dark) },
-    locale: 'zh-CN',
+    locale: 'en-US',
     directory: '/fixture/project',
     session: null,
     surface: section ? 'status' : 'panel',
@@ -122,13 +123,13 @@ const serviceResponse = (path) => {
 
 const show = () => {
   frame.src = section ? '/panel/section.html' : '/panel/index.html';
-  caption.textContent = section ? '余额 · 工作状态' : '余额';
+  caption.textContent = section ? 'Balance · Work Status' : 'Balance';
   document.body.dataset.surface = section ? 'status' : 'panel';
   document.documentElement.style.setProperty('--width', `${width}px`);
-  shell.style.height = section ? '260px' : '820px';
+  shell.style.height = `${height}px`;
   audit.textContent = section
-    ? '合成状态分区：余额摘要与刷新/管理按钮。'
-    : '合成面板：Command Code、StepFun 与自定义中转站，均为示例数据。';
+    ? 'Synthetic status section: balance summary with refresh and manage controls.'
+    : 'Synthetic panel: Command Code, StepFun and a custom relay, all with sample data.';
 };
 
 window.addEventListener('message', (event) => {

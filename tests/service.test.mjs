@@ -97,7 +97,7 @@ test('local HTTP service with isolated files and a synthetic upstream', async (t
     assert.equal(JSON.parse(await readFile(configFile, 'utf8')).relays[0].apiKey, 'fixture-only-key');
     const denied = await call('/relays/test', 'POST', { id, baseUrl: 'https://different.example.com', apiKey: '' });
     assert.equal(denied.status, 400);
-    assert.match(denied.data.error, /重新填写/);
+    assert.match(denied.data.error, /enter that site/);
     assert.equal((await call('/balances')).data.providers[0].name, 'Renamed');
   });
   await t.test('a missing usage result does not show the full budget as remaining balance', async () => {
@@ -105,7 +105,7 @@ test('local HTTP service with isolated files and a synthetic upstream', async (t
     const result = await call('/relays/test', 'POST', { id, baseUrl: base, apiKey: '' });
     assert.equal(result.data.ok, true);
     assert.equal(result.data.balance, null);
-    assert.match(result.data.detail, /无法计算/);
+    assert.match(result.data.detail, /cannot be calculated/);
     mode = 'normal';
   });
   await t.test('malformed, oversized and stale edits fail without stopping the service', async () => {
