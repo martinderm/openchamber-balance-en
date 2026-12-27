@@ -1,6 +1,6 @@
 # Work Status section UI specification
 
-Verified on **2026-10-26**. Applies to the Work Status section of `openchamber-balance` (`contributes.statusSection`). The source baseline is local OpenChamber **2.5.2** and `@openchamber/sdk` **2.5.2**; re-check after a host upgrade and do not treat this document as a permanent API contract.
+Verified on **2026-10-26**. Applies to the Work Status section of `openchamber-balance` (`contributes.statusSection`). The source baseline is local OpenChamber **2.5.2** and `@openchamber/sdk` **2.5.2**; re-check after a host upgrade and do not treat this document as a permanent API contract. Later additions (the 2.7.0 quota role and the 0.5.2 folded header summary) are recorded in their own sections below.
 
 ## Conclusion
 
@@ -35,7 +35,7 @@ Reference source locations (minified names are only for this 2.5.2 check, not st
 ## Title row
 
 1. The section title, icon and collapse arrow come from the host; do not add another "Balance" title to the extension body.
-2. When `features.statusControls` is available, register with `setStatusControls` after `host.onReady`:
+2. When `features.statusControls` is available, register with `setStatusControls` after `host.onReady`. The host clears title-row controls after a directory change, so clear the local fingerprint and republish on `onReady` / `onDirectory` instead of registering only once at first mount:
    - `Refresh`: `kind: "button"`, disabled while loading.
    - `Manage`: `kind: "button"`, disabled until initialized.
 3. Dispatch by `id` in `onStatusControl`; Refresh reuses the panel's forced refresh, Manage reuses `openManager` to open the same Balance side panel.
@@ -111,21 +111,44 @@ Balance                                             Amount
 
 Keep `entry` + `setStatusControls`. Re-evaluate if the host adds brand icons, rich text or summaries to `GuestStatusView`, or icons and summaries to status controls.
 
+## 2.7.0 quota role
+
+The `provides: ["quota"]` role added in 2.7.0 is a separate host usage card and does not change the `statusSection.source` conclusion above. The Balance extension keeps the `entry` status section while declaring the quota role:
+
+- The Usage card is drawn by the host, one card per extension, with multiple providers merged into windows carrying the provider name.
+- The quota path uses only the provider credentials the host passes with `usage.read` under the manifest authorization and the extension's standalone query keys; it does not read local OpenCode configuration or credentials. Provider-bound connections appear only in the sidebar and status section.
+- The host calls the card only when it holds and authorizes a Command Code / StepFun credential from the manifest list; with only standalone keys, use the sidebar or status section.
+- The card's 3-minute refresh is host behaviour and is independent of the status section's manual `setStatusControls` refresh and the full panel's explicit cache. The 0.5.0 quota history is isolated by host credential fingerprint and marks history and the successful time on failure.
+- The single card is capped at 32 windows; over the limit the 32nd item shows the omitted count. The quota contract was checked on 2026-11-27 against SDK 2.8.1; sources and boundaries are in the [README](README.md#known-differences-from-built-in-usage). The 2.5.2 visual record above does not mean host acceptance of 0.5.0 is complete.
+
+## Folded header summary (0.5.2)
+
+0.5.2 adds `ui/status-summary.ts`, which publishes a short summary to the collapsed Work Status header through `host.setStatusSummary` when the host advertises `features.statusSummary` (`surface === 'status'`). Older hosts are unaffected.
+
+- One short item per provider, highest used window first; if a provider has no window, use its balance; if it failed, use the failure note. Items are joined with ` · `.
+- The summary is clamped to 60 UTF-16 units after trimming/collapsing whitespace, with an ellipsis when cut; an empty value clears it.
+- It is re-published after project/session directory changes (`rescope` on `onDirectory`/`onSession`) and on every `onReady`, with stale-scope failures retried on the next ready or switch.
+- This is independent of the title-row text controls above; the title row still cannot draw the built-in summary/icon combination itself.
+
 ## Implementation locations
 
 | File | Responsibility |
 | --- | --- |
-| `src/panel/main.ts` | `IS_SECTION` branch, `setStatusControls`, `renderStatusProvider`, window/balance row order, inline provider status |
+| `src/panel/main.ts` | `IS_SECTION` branch, `setStatusControls`, `renderStatusProvider`, window/balance row order, inline provider status and `syncStatusSummary` |
 | `src/panel/style.css` | Transparent background, net 4px indent, row layout and narrow-layout overrides under `html[data-oc-surface="status"]` |
 | `src/panel/format.ts` | Status-section reset time format (today shows the time only) |
 | `src/panel/provider-icons.ts` | Inline SVGs for Command Code / StepFun |
-| `package.json` | Title, initial height and entry of `contributes.statusSection` |
+| `src/service/quota.ts` | Quota request validation and single-card window mapping; does not draw the status section |
+| `ui/status-summary.ts` | Folded Work Status header summary via `host.setStatusSummary` |
+| `package.json` | `contributes.statusSection`, `service.provides: ["quota"]` and `contributes.quota` |
 | `panel/section.html` / `panel/section.js` | Built status-section entry and script; do not edit the artifacts by hand |
 
 ## Acceptance checklist
 
 - [ ] When the host supports status controls, Refresh/Manage appear in the title row and the body has no second title or toolbar.
 - [ ] When the host does not support them, the body toolbar returns and refresh/manage still work.
+- [ ] After a project or session directory change, Refresh/Manage are republished without folding and reopening the section.
+- [ ] When the host advertises `features.statusSummary`, the folded header shows one short per-provider summary and re-publishes after directory/session changes.
 - [ ] Row height 28px, body 13px, provider name 600/foreground, values muted/tabular, no cards/progress bars/large amounts.
 - [ ] The status iframe background is transparent with no self-drawn light block; row padding is 0 and the net indent matches the host `qs` 4px.
 - [ ] Command Code and StepFun use their official icons in foreground; unknown providers show no invented icon.

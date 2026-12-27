@@ -8,10 +8,22 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import type { Balance, BalancesResult, Provider, Relay, UsageWindow } from '../shared/types.ts';
-import { changesRelayOrigin, normalizeRelayUrl } from '../shared/relay-url.ts';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { BalancesResult, CustomRequest, Provider, Relay, UsageWindow } from '../shared/types.ts';
+import { changesEndpointOrigin, changesRelayOrigin, normalizeEndpointUrl, normalizeRelayUrl } from '../shared/relay-url.ts';
 import { createBalanceCache, failedProvider } from './cache.ts';
+import type { Contribution } from './contribution.ts';
+import { asNumber, makeBalance, makeWindow, shortPlanLabel, windowFromCounts } from './normalize.ts';
+import { hasAnyCustomMapping, parseCustomContribution, validateCustomRequest } from './custom.ts';
+import {
+  VALID_PROVIDER_ID,
+  listOpencodeProviderCandidates,
+  readOpencodeProviderConfigs,
+  resolveOpencodeConfigDir,
+} from './opencode-config.ts';
+import { buildQuotaUsage, quotaCredential, readQuotaRequest, type QuotaUsageData } from './quota.ts';
+import { sanitizeSecrets } from './secrets.ts';
 
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
@@ -29,6 +41,24 @@ const OPENCODE_DB_FILE = path.join(
 const CONFIG_DIR = path.join(HOME, '.config', 'openchamber', 'balance');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 const REQUEST_TIMEOUT_MS = 8_000;
+const PLACEHOLDER_INLINE_SECRETS = new Set([
+  'ollama', 'none', 'empty', 'dummy', 'null', 'true', 'false', 'test', 'local', 'placeholder',
+]);
+const responseSecrets = new AsyncLocalStorage<Set<string>>();
+const rememberSecret = (secret: string, options: { fromInlineConfig?: boolean } = {}): void => {
+  if (!secret || secret.length < 4) return;
+  if (options.fromInlineConfig && PLACEHOLDER_INLINE_SECRETS.has(secret.trim().toLowerCase())) return;
+  responseSecrets.getStore()?.add(secret);
+};
+const tokenMatches = (header: string | undefined): boolean => {
+  const expected = `Bearer ${token}`;
+  if (typeof header !== 'string') return false;
+  const a = Buffer.from(header);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+const safeResponse = <T>(value: T): T => sanitizeSecrets(value, responseSecrets.getStore() ?? []);
+let configRevision = 0;
 
 // ---------------------------------------------------------------------------
 // Credentials (read-only mirror of OpenChamber's opencode/credential-db.js)
@@ -47,12 +77,11 @@ const projectCredential = (raw: unknown): Credential | null => {
   }
   if (!value || typeof value !== 'object') return null;
   const record = value as Record<string, unknown>;
-  if (record.type === 'key' && typeof record.key === 'string') return { key: record.key, kind: 'api' };
-  if (record.type === 'oauth' && typeof record.access === 'string') return { key: record.access, kind: 'oauth' };
-  // Legacy auth.json shape: { type: 'api', key } already handled by the two
-  // branches above; some entries store { type: 'oauth', access, refresh }.
-  if (typeof record.key === 'string') return { key: record.key, kind: 'api' };
-  if (typeof record.access === 'string') return { key: record.access, kind: 'oauth' };
+  if (record.type === 'key' && typeof record.key === 'string' && record.key) return { key: record.key, kind: 'api' };
+  if (record.type === 'oauth' && typeof record.access === 'string' && record.access) return { key: record.access, kind: 'oauth' };
+  // Legacy auth.json shape: { type: 'api', key } or { type: 'oauth', access, refresh }.
+  if (typeof record.key === 'string' && record.key) return { key: record.key, kind: 'api' };
+  if (typeof record.access === 'string' && record.access) return { key: record.access, kind: 'oauth' };
   return null;
 };
 
@@ -68,7 +97,7 @@ const loadDatabaseSync = (): Promise<unknown> => {
   return databaseSyncPromise;
 };
 
-const readCredentials = async (): Promise<Record<string, Credential>> => {
+const readStoreCredentials = async (): Promise<Record<string, Credential>> => {
   const result: Record<string, Credential> = {};
   const DatabaseSync = (await loadDatabaseSync()) as
     | (new (file: string, options: { readOnly: boolean }) => {
@@ -94,8 +123,8 @@ const readCredentials = async (): Promise<Record<string, Credential>> => {
         if (credential) result[id] = credential;
       }
       return result;
-    } catch (error) {
-      console.warn('balance service: could not read OpenCode credentials database:', error instanceof Error ? error.message : error);
+    } catch {
+      console.warn('balance service: could not read OpenCode credentials database');
     } finally {
       try {
         db?.close();
@@ -118,6 +147,25 @@ const readCredentials = async (): Promise<Record<string, Credential>> => {
   return result;
 };
 
+/**
+ * Read-only merge of OpenCode's credential store (`opencode.db` / `auth.json`)
+ * plus any literal `apiKey` in `opencode.json(c)` provider entries.
+ * Used ONLY by `/balances`, `/relays/test`, and sanitized `/opencode-providers` —
+ * NEVER by `/quota`.
+ */
+const readCredentials = async (): Promise<Record<string, Credential>> => {
+  const result = await readStoreCredentials();
+  for (const credential of Object.values(result)) rememberSecret(credential.key);
+  const configs = readOpencodeProviderConfigs(resolveOpencodeConfigDir(HOME));
+  for (const [id, cfg] of configs.entries()) {
+    if (!(id in result) && cfg.inlineApiKey) {
+      result[id] = { key: cfg.inlineApiKey, kind: 'api' };
+      rememberSecret(cfg.inlineApiKey, { fromInlineConfig: true });
+    }
+  }
+  return result;
+};
+
 const firstCredential = (credentials: Record<string, Credential>, ids: string[]): Credential | null => {
   for (const id of ids) {
     const found = credentials[id];
@@ -130,19 +178,76 @@ const firstCredential = (credentials: Record<string, Credential>, ids: string[])
 // Relay (OpenAI/NewAPI/Sub2API compatible) config
 // ---------------------------------------------------------------------------
 
-const isRelay = (value: unknown): value is Relay => {
-  if (!value || typeof value !== 'object') return false;
+const storedText = (value: unknown, max: number, fallback = ''): string => {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || value.length > max) throw new Error();
+  return value;
+};
+
+const parseStoredCustom = (value: unknown): CustomRequest => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
   const record = value as Record<string, unknown>;
-  return (
-    typeof record.id === 'string' &&
-    typeof record.name === 'string' &&
-    typeof record.baseUrl === 'string' &&
-    typeof record.apiKey === 'string'
-  );
+  const mappingRecord = record.mapping;
+  if (!mappingRecord || typeof mappingRecord !== 'object' || Array.isArray(mappingRecord)) throw new Error();
+  const mapping = mappingRecord as Record<string, unknown>;
+  const method = record.method === 'POST' ? 'POST' : 'GET';
+  const authScheme = record.authScheme === 'raw' ? 'raw' : 'bearer';
+  return {
+    method,
+    authHeader: storedText(record.authHeader, 100),
+    authScheme,
+    headers: storedText(record.headers, 8_000),
+    body: storedText(record.body, 16_000),
+    mapping: {
+      balancePath: storedText(mapping.balancePath, 300),
+      unit: storedText(mapping.unit, 20, 'USD') || 'USD',
+      usedPath: storedText(mapping.usedPath, 300),
+      limitPath: storedText(mapping.limitPath, 300),
+      usedPercentPath: storedText(mapping.usedPercentPath, 300),
+      resetAtPath: storedText(mapping.resetAtPath, 300),
+      planPath: storedText(mapping.planPath, 300),
+      detailPath: storedText(mapping.detailPath, 300),
+      windowLabel: storedText(mapping.windowLabel, 40, 'Quota') || 'Quota',
+    },
+  };
+};
+
+const parseStoredRelay = (value: unknown): Relay => {
+  if (!value || typeof value !== 'object') throw new Error();
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.id !== 'string' ||
+    typeof record.name !== 'string' ||
+    typeof record.baseUrl !== 'string' ||
+    typeof record.apiKey !== 'string'
+  ) throw new Error();
+  const providerId = record.providerId === undefined || record.providerId === ''
+    ? undefined
+    : (typeof record.providerId === 'string' && VALID_PROVIDER_ID.test(record.providerId) ? record.providerId : (() => { throw new Error(); })());
+  const enabled = record.enabled === undefined ? true : Boolean(record.enabled);
+  const kind = record.kind === 'custom' ? 'custom' : 'auto';
+  const base: Relay = {
+    id: record.id,
+    name: record.name,
+    baseUrl: record.baseUrl,
+    apiKey: record.apiKey,
+    ...(providerId ? { providerId } : {}),
+    enabled,
+    kind,
+  };
+  if (kind === 'auto') return base;
+  return {
+    ...base,
+    custom: parseStoredCustom(record.custom),
+  };
 };
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
+}
+
+class CustomMappingTestError extends Error {
+  constructor(message: string, readonly raw: unknown) { super(message); }
 }
 
 const readConfig = (): { relays: Relay[] } => {
@@ -151,16 +256,18 @@ const readConfig = (): { relays: Relay[] } => {
     raw = fs.readFileSync(CONFIG_FILE, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { relays: [] };
-    throw new RequestError(500, 'Cannot read the relay configuration. Check the file permissions.');
+    throw new RequestError(500, 'Could not read the connection configuration. Check file permissions.');
   }
   try {
     const parsed = JSON.parse(raw) as { relays?: unknown };
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
     const relays = parsed.relays ?? [];
-    if (!Array.isArray(relays) || !relays.every(isRelay)) throw new Error();
-    return { relays };
+    if (!Array.isArray(relays)) throw new Error();
+    const parsedRelays = relays.map(parseStoredRelay);
+    for (const relay of parsedRelays) rememberSecret(relay.apiKey);
+    return { relays: parsedRelays };
   } catch {
-    throw new RequestError(500, 'The relay configuration is malformed. Fix config.json and try again; the existing file was not modified.');
+    throw new RequestError(500, 'The connection configuration is malformed. Repair config.json and try again; the existing file was not changed.');
   }
 };
 
@@ -182,8 +289,13 @@ const writeConfig = (config: { relays: Relay[] }): void => {
 
 type JsonAnswer = { status: number; ok: boolean; body: unknown };
 
-const fetchJson = async (url: string, headers: Record<string, string>, signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)): Promise<JsonAnswer> => {
-  const response = await fetch(url, { headers, signal });
+const fetchJson = async (
+  url: string,
+  headers: Record<string, string>,
+  signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  init: { method?: 'GET' | 'POST'; body?: string } = {},
+): Promise<JsonAnswer> => {
+  const response = await fetch(url, { headers, signal, method: init.method, body: init.body, redirect: 'error' });
   const text = await response.text();
   let body: unknown = null;
   try {
@@ -194,107 +306,10 @@ const fetchJson = async (url: string, headers: Record<string, string>, signal = 
   return { status: response.status, ok: response.ok, body };
 };
 
-const asNumber = (value: unknown): number | null => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-};
-
-const clampPercent = (value: number): number => Math.min(100, Math.max(0, value));
-
-const toTimestamp = (value: unknown): number | null => {
-  const numeric = asNumber(value);
-  if (numeric !== null) {
-    if (numeric <= 0) return null;
-    return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
-  }
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-  return null;
-};
-
-const formatReset = (timestamp: number | null): string | null => {
-  if (timestamp === null) return null;
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) return null;
-  const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
-  return sameDay
-    ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-};
-
-const makeWindow = (
-  key: string,
-  label: string,
-  usedPercent: number,
-  resetAtRaw: unknown,
-  detail?: string | null,
-): UsageWindow => {
-  const used = clampPercent(usedPercent);
-  const resetAt = toTimestamp(resetAtRaw);
-  return {
-    key,
-    label,
-    usedPercent: used,
-    remainingPercent: clampPercent(100 - used),
-    resetAt,
-    resetAtText: formatReset(resetAt),
-    detail: detail ?? null,
-  };
-};
-
-const windowFromCounts = (
-  key: string,
-  label: string,
-  usedRaw: unknown,
-  capRaw: unknown,
-  resetAtRaw: unknown,
-): UsageWindow | null => {
-  const used = asNumber(usedRaw);
-  const cap = asNumber(capRaw);
-  if (used === null || cap === null || cap <= 0) return null;
-  const round = (value: number): string => (Math.round(value * 100) / 100).toString();
-  return makeWindow(key, label, (used / cap) * 100, resetAtRaw, `${round(used)} / ${round(cap)}`);
-};
-
-const moneyLabel = (value: number, unit: string): string => {
-  const symbol = unit === 'USD' || unit === '$' ? '$' : unit === 'CNY' || unit === '¥' ? '¥' : '';
-  // Currencies get cents; credit-style units stay to one decimal so the card
-  // does not overflow into a wrapped line.
-  return symbol ? `${symbol}${value.toFixed(2)}` : `${Math.round(value * 10) / 10} ${unit}`;
-};
-
-/**
- * `individual-goat` reads as `GOAT`, `step-plan` as `PLAN`. Anything that is
- * not an id-shaped string (a plan name from a provider or relay) is kept.
- */
-const shortPlanLabel = (plan: string | null): string | null => {
-  if (!plan) return null;
-  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i.test(plan)) return plan;
-  const last = plan.split(/[-_]/).pop() ?? plan;
-  return last.toUpperCase();
-};
-
-const makeBalance = (value: number | null, unit: string): Balance | null =>
-  value === null ? null : { value, label: moneyLabel(value, unit), unit };
 
 // ---------------------------------------------------------------------------
 // Provider fetchers — each returns a normalized contribution
 // ---------------------------------------------------------------------------
-
-type Contribution = {
-  configured?: boolean;
-  plan?: string | null;
-  balance?: Balance | null;
-  detail?: string | null;
-  windows?: UsageWindow[];
-};
 
 const COMMAND_CODE_HEADERS = {
   Accept: 'application/json',
@@ -333,8 +348,6 @@ const fetchCommandCode = async (credential: Credential | null): Promise<Contribu
       }
     | null;
 
-  // Optional: billing period end + spend for the monthly window. Both are
-  // best-effort; without them the monthly row is omitted rather than invented.
   const subscriptionData = subscriptions?.ok
     ? ((subscriptions.body as { data?: Record<string, unknown> } | null)?.data ?? null)
     : null;
@@ -351,8 +364,6 @@ const fetchCommandCode = async (credential: Credential | null): Promise<Contribu
   if (fiveHour) windows.push(fiveHour);
   if (weekly) windows.push(weekly);
 
-  // The alpha API never states the monthly allowance: it reports what is left
-  // this period and what the period has spent. Their sum is the effective cap.
   if (periodSpent !== null && monthlyCredits !== null && periodSpent >= 0 && monthlyCredits >= 0) {
     const cap = periodSpent + monthlyCredits;
     if (cap > 0) {
@@ -424,9 +435,10 @@ const parseDashboardBilling = (subscription: Record<string, unknown>, usage: Rec
   return { plan: 'Pay as you go', balance: makeBalance(used === null ? null : limit - used, 'USD'), windows, detail: used === null ? 'The API did not provide usage, so the remaining balance cannot be calculated' : null };
 };
 
-const fetchRelay = async (relay: Relay): Promise<Contribution> => {
+const fetchRelay = async (relay: Relay, apiKey: string): Promise<Contribution> => {
   const base = normalizeRelayUrl(relay.baseUrl);
   const deadline = AbortSignal.timeout(12_000);
+  const headers = { Accept: 'application/json', Authorization: `Bearer ${apiKey}` };
   const query = async (url: string): Promise<JsonAnswer> => {
     try { return await fetchJson(url, headers, deadline); }
     catch (error) {
@@ -434,7 +446,6 @@ const fetchRelay = async (relay: Relay): Promise<Contribution> => {
       return { ok: false, status: 0, body: null };
     }
   };
-  const headers = { Accept: 'application/json', Authorization: `Bearer ${relay.apiKey}` };
 
   const usage = await query(`${base}/v1/usage`);
   if (usage.ok && usage.body && typeof usage.body === 'object') {
@@ -469,35 +480,161 @@ const fetchRelay = async (relay: Relay): Promise<Contribution> => {
     }
   }
 
-  throw new Error([usage.status, subscription.status, newApi.status].includes(401) ? 'Authentication failed. Check that the API Key is valid' : [usage.status, subscription.status, newApi.status].includes(403) ? 'This Key is not allowed to query balances' : 'Unrecognized balance API. Check the service URL and whether the site supports balance queries');
+  throw new Error(
+    [usage.status, subscription.status, newApi.status].includes(401)
+      ? 'Authentication failed. Check whether the API key is valid.'
+      : [usage.status, subscription.status, newApi.status].includes(403)
+        ? 'This key cannot query balances (some relays separate inference keys from billing tokens; edit to enter a dedicated billing key).'
+        : 'The balance API was not recognized. Check the service URL and whether the site supports balance queries.',
+  );
+};
+
+const parseHeaderLines = (raw: string): Record<string, string> => {
+  const headers: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const separator = trimmed.indexOf(':');
+    if (separator <= 0) throw new Error('Each extra header must use the form Name: value.');
+    const name = trimmed.slice(0, separator).trim();
+    const value = trimmed.slice(separator + 1).trim();
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) || /[\r\n]/.test(value)) {
+      throw new Error('The extra headers are not formatted correctly.');
+    }
+    headers[name] = value;
+  }
+  return headers;
+};
+
+const redact = (text: string, secret: string): string => (
+  secret ? text.split(secret).join('{key}') : text
+);
+
+const sanitizeRawBody = (raw: unknown, secret: string): unknown => {
+  return sanitizeSecrets(raw, [secret, ...(responseSecrets.getStore() ?? [])]);
+};
+
+const fetchCustom = async (
+  relay: Relay,
+  apiKey: string,
+  options: { testMode?: boolean } = {},
+): Promise<Contribution & { raw?: unknown }> => {
+  const custom = relay.custom;
+  if (!custom) throw new Error('The custom API is missing its request configuration.');
+  validateCustomRequest(custom, { allowEmptyMapping: options.testMode === true });
+  if (apiKey && (custom.headers.includes(apiKey) || custom.body.includes(apiKey))) {
+    throw new Error('Do not put the API key in extra headers or the request body.');
+  }
+  const headers: Record<string, string> = { Accept: 'application/json', ...parseHeaderLines(custom.headers) };
+  const authHeader = custom.authHeader.trim();
+  if (authHeader && apiKey) headers[authHeader] = custom.authScheme === 'bearer' ? `Bearer ${apiKey}` : apiKey;
+  if (custom.method === 'POST' && custom.body.trim() && !Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const answer = await fetchJson(relay.baseUrl, headers, undefined, {
+    method: custom.method,
+    body: custom.method === 'POST' && custom.body.trim() ? custom.body : undefined,
+  });
+  if (!answer.ok) throw new Error(`The custom API returned HTTP ${answer.status}.`);
+  const safeRaw = sanitizeRawBody(answer.body, apiKey);
+  if (options.testMode && !hasAnyCustomMapping(custom.mapping)) {
+    throw new CustomMappingTestError('Response received. Click fields below or enter JSON paths before saving.', safeRaw);
+  }
+  try {
+    return sanitizeSecrets({ ...parseCustomContribution(safeRaw, custom.mapping), raw: safeRaw }, [apiKey]);
+  } catch (error) {
+    if (options.testMode && safeRaw && typeof safeRaw === 'object') {
+      throw new CustomMappingTestError(describeError(error), safeRaw);
+    }
+    throw error;
+  }
+};
+
+const assertProviderOrigin = (providerId: string, baseUrl: string): void => {
+  const configured = readOpencodeProviderConfigs(resolveOpencodeConfigDir(HOME)).get(providerId)?.baseUrl;
+  if (!configured || changesEndpointOrigin(configured, baseUrl)) {
+    throw new RequestError(400, 'Reused keys are restricted to the configured provider origin. Check its URL or use a separate API key.');
+  }
+};
+
+const resolveRelayApiKey = (
+  relay: Relay,
+  credentials: Record<string, Credential>,
+  options: { quotaMode?: boolean } = {},
+): string | null => {
+  if (relay.apiKey) return relay.apiKey;
+  if (relay.providerId) {
+    if (options.quotaMode) return null;
+    const found = credentials[relay.providerId];
+    if (found?.key) {
+      assertProviderOrigin(relay.providerId, relay.baseUrl);
+      return found.key;
+    }
+    throw new Error(`No credential found for "${relay.providerId}" on the Providers page. Configure it there first or switch to a separate key.`);
+  }
+  if (options.quotaMode) return null;
+  throw new Error('Enter an API key.');
+};
+
+const fetchConnection = async (
+  relay: Relay,
+  credentials: Record<string, Credential>,
+  options: { quotaMode?: boolean; testMode?: boolean } = {},
+): Promise<Contribution & { raw?: unknown }> => {
+  const apiKey = resolveRelayApiKey(relay, credentials, options);
+  if (apiKey === null) return { configured: false };
+  return relay.kind === 'custom'
+    ? fetchCustom(relay, apiKey, { testMode: options.testMode })
+    : fetchRelay(relay, apiKey);
 };
 
 // ---------------------------------------------------------------------------
 // Assembly
 // ---------------------------------------------------------------------------
 
-const buildBalances = async (previous: Provider[]): Promise<BalancesResult> => {
-  const credentials = await readCredentials();
-  const relays = readConfig().relays;
+type BuiltinProvider = {
+  id: string;
+  name: string;
+  credentialIds: string[];
+  fetch: (credential: Credential | null) => Promise<Contribution>;
+};
 
-  const jobs: Array<{ id: string; name: string; run: () => Promise<Contribution> }> = [
-    { id: 'command-code', name: 'Command Code', run: () => fetchCommandCode(firstCredential(credentials, ['command-code', 'commandcode'])) },
-    { id: 'stepfun', name: 'StepFun', run: () => fetchStepfun(firstCredential(credentials, ['stepfun-step-plan', 'stepfun'])) },
+/** Add a built-in provider here; no credentials means it is not shown. */
+const BUILTIN_PROVIDERS: BuiltinProvider[] = [
+  { id: 'command-code', name: 'Command Code', credentialIds: ['command-code', 'commandcode'], fetch: fetchCommandCode },
+  { id: 'stepfun', name: 'StepFun', credentialIds: ['stepfun-step-plan', 'stepfun'], fetch: fetchStepfun },
+];
+
+const buildProviders = async (
+  previous: Provider[],
+  credentials: Record<string, Credential>,
+  options: { quotaMode?: boolean; providerId?: string } = {},
+): Promise<Provider[]> => {
+  const relays = readConfig().relays.filter((relay) => relay.enabled !== false);
+
+  const jobs: Array<{ id: string; name: string; kind?: Relay['kind']; run: () => Promise<Contribution> }> = [
+    ...BUILTIN_PROVIDERS.map((provider) => ({
+      id: provider.id,
+      name: provider.name,
+      run: () => provider.fetch(firstCredential(credentials, provider.credentialIds)),
+    })),
     ...relays.map((relay) => ({
       id: `relay:${relay.id}`,
       name: relay.name,
-      run: () => fetchRelay(relay),
+      kind: relay.kind ?? 'auto',
+      run: () => fetchConnection(relay, credentials, { quotaMode: options.quotaMode }),
     })),
   ];
 
   const providers = await Promise.all(
-    jobs.map(async (job): Promise<Provider | null> => {
+    jobs.filter((job) => !options.providerId || job.id === options.providerId).map(async (job): Promise<Provider | null> => {
       try {
         const contribution = await job.run();
         if (contribution.configured === false) return null;
-        return {
+        return safeResponse({
           id: job.id,
           name: job.name,
+          ...(job.kind ? { kind: job.kind } : {}),
           ok: true,
           plan: contribution.plan ?? null,
           balance: contribution.balance ?? null,
@@ -505,31 +642,112 @@ const buildBalances = async (previous: Provider[]): Promise<BalancesResult> => {
           windows: contribution.windows ?? [],
           updatedAt: Date.now(),
           stale: false,
-        };
+        });
       } catch (error) {
-        return failedProvider(job.id, job.name, describeError(error), previous.find((provider) => provider.id === job.id));
+        const failed = failedProvider(job.id, job.name, describeError(error), previous.find((provider) => provider.id === job.id));
+        return safeResponse(job.kind ? { ...failed, kind: job.kind } : failed);
       }
     }),
   );
 
-  return { fetchedAt: Date.now(), providers: providers.filter((provider) => provider !== null) };
+  return providers.filter((provider) => provider !== null);
 };
 
-const balanceCache = createBalanceCache(buildBalances);
-
-const describeError = (error: unknown): string => {
-  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return 'The query timed out. Refresh in a moment';
-  if (error instanceof TypeError) return 'Cannot reach the service. Check the network or the service URL';
-  return error instanceof Error ? error.message : 'The query failed. Try again in a moment';
+let balanceCredentials: Record<string, Credential> = {};
+let balanceFingerprint = '';
+const fingerprint = (credentials: Record<string, Credential>, extra: unknown = null): string => createHash('sha256')
+  .update(JSON.stringify([Object.entries(credentials).sort(([a], [b]) => a.localeCompare(b)), extra])).digest('hex');
+const balanceCache = createBalanceCache(async (previous, providerId) => ({
+  fetchedAt: Date.now(), providers: await buildProviders(previous, balanceCredentials, { providerId }),
+}));
+const syncBalanceCredentials = async (): Promise<void> => {
+  const credentials = await readCredentials();
+  const origins = [...readOpencodeProviderConfigs(resolveOpencodeConfigDir(HOME))].map(([id, config]) => [id, config.baseUrl]);
+  const current = fingerprint(credentials, origins);
+  if (current !== balanceFingerprint) {
+    balanceCredentials = credentials;
+    balanceFingerprint = current;
+    balanceCache.invalidate();
+  }
 };
+const getBalances = async (force: boolean, providerId?: string): Promise<BalancesResult> => {
+  await syncBalanceCredentials();
+  const started = balanceFingerprint;
+  const result = await balanceCache.get(force, providerId);
+  const returned = balanceFingerprint;
+  await syncBalanceCredentials();
+  return started === balanceFingerprint && returned === balanceFingerprint ? result : getBalances(false);
+};
+const quotaCaches = new Map<string, ReturnType<typeof createBalanceCache>>();
+const invalidateConfig = (providerId: string): void => {
+  configRevision += 1;
+  balanceCache.invalidate(providerId);
+  for (const cache of quotaCaches.values()) cache.invalidate(providerId);
+};
+
+/**
+ * The Usage page calls this while it is open. It must use only the credentials
+ * OpenChamber approved for the providers listed in `contributes.quota`, not
+ * the service's own read of OpenCode's credential store.
+ */
+const buildQuotaData = async (raw: Record<string, unknown>): Promise<QuotaUsageData> => {
+  const started = configRevision;
+  try {
+    const credentials: Record<string, Credential> = {};
+    for (const [id, value] of Object.entries(raw)) {
+      const credential = quotaCredential(value);
+      if (credential) {
+        credentials[id] = credential;
+        rememberSecret(credential.key);
+      }
+    }
+    const activeRelays = readConfig().relays.filter((relay) => relay.enabled !== false);
+    const quotaRelays = activeRelays.filter((relay) => relay.apiKey.length > 0);
+    const configured = quotaRelays.length > 0 || BUILTIN_PROVIDERS.some(
+      (provider) => firstCredential(credentials, provider.credentialIds) !== null,
+    );
+    if (!configured) {
+      return {
+        ok: false,
+        configured: true,
+        error: activeRelays.some((relay) => Boolean(relay.providerId))
+          ? 'Connections reusing provider keys are active in the Balance sidebar and Work Status section.'
+          : 'Add a connection in the Balance panel, or sign in to Command Code/StepFun in OpenChamber Providers',
+        usage: null,
+      };
+    }
+    const identity = fingerprint(credentials);
+    let cache = quotaCaches.get(identity);
+    if (!cache) {
+      cache = createBalanceCache(async (previous) => ({
+        fetchedAt: Date.now(), providers: await buildProviders(previous, credentials, { quotaMode: true }),
+      }));
+      if (quotaCaches.size >= 8) quotaCaches.delete(quotaCaches.keys().next().value!);
+      quotaCaches.set(identity, cache);
+    }
+    const { providers } = await cache.get(true);
+    if (started !== configRevision) return buildQuotaData(raw);
+    return safeResponse(buildQuotaUsage({ providers, configured }));
+  } catch (error) {
+    if (started !== configRevision) return buildQuotaData(raw);
+    return { ok: false, configured: true, error: describeError(error), usage: null };
+  }
+};
+
+function describeError(error: unknown): string {
+  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return 'The query timed out. Refresh later.';
+  if (error instanceof TypeError) return 'Could not connect to the service. Check the network or service URL.';
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return 'The query failed. Try again later.';
+}
 
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
 
 const json = (res: http.ServerResponse, status: number, body: unknown): void => {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(body));
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(safeResponse(body)));
 };
 
 const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =>
@@ -557,75 +775,237 @@ const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =
     });
   });
 
-const publicRelay = (relay: Relay) => ({ id: relay.id, name: relay.name, baseUrl: relay.baseUrl, hasKey: relay.apiKey.length > 0 });
+const publicRelay = (relay: Relay) => ({
+  id: relay.id,
+  name: relay.name,
+  baseUrl: relay.baseUrl,
+  hasKey: relay.apiKey.length > 0,
+  ...(relay.providerId ? { providerId: relay.providerId } : {}),
+  enabled: relay.enabled !== false,
+  kind: relay.kind ?? 'auto',
+  ...(relay.kind === 'custom' && relay.custom ? {
+    custom: {
+      ...relay.custom,
+      headers: redact(relay.custom.headers, relay.apiKey),
+      body: redact(relay.custom.body, relay.apiKey),
+    },
+  } : {}),
+});
+
 const field = (body: Record<string, unknown>, key: string, max: number): string => {
   const value = typeof body[key] === 'string' ? body[key].trim() : '';
   if (value.length > max) throw new RequestError(400, `${key} exceeds the length limit`);
   return value;
 };
-const resolveRelay = (body: Record<string, unknown>, config: { relays: Relay[] }): Relay => {
+
+const nestedText = (record: Record<string, unknown>, key: string, max: number, fallback = ''): string => {
+  const value = record[key];
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string') throw new RequestError(400, `${key} must be text.`);
+  if (value.length > max) throw new RequestError(400, `${key} exceeds the length limit`);
+  return value;
+};
+
+const customRequest = (
+  body: Record<string, unknown>,
+  apiKey: string,
+  options: { allowEmptyMapping?: boolean } = {},
+): CustomRequest => {
+  const raw = body.custom;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new RequestError(400, 'The custom API configuration is missing.');
+  const record = raw as Record<string, unknown>;
+  const rawMapping = record.mapping;
+  if (!rawMapping || typeof rawMapping !== 'object' || Array.isArray(rawMapping)) throw new RequestError(400, 'The response field mapping is missing.');
+  const mapping = rawMapping as Record<string, unknown>;
+  const request: CustomRequest = {
+    method: record.method === 'POST' ? 'POST' : 'GET',
+    authHeader: nestedText(record, 'authHeader', 100, 'Authorization').trim(),
+    authScheme: record.authScheme === 'raw' ? 'raw' : 'bearer',
+    headers: nestedText(record, 'headers', 8_000),
+    body: nestedText(record, 'body', 16_000),
+    mapping: {
+      balancePath: nestedText(mapping, 'balancePath', 300).trim(),
+      unit: nestedText(mapping, 'unit', 20, 'USD').trim() || 'USD',
+      usedPath: nestedText(mapping, 'usedPath', 300).trim(),
+      limitPath: nestedText(mapping, 'limitPath', 300).trim(),
+      usedPercentPath: nestedText(mapping, 'usedPercentPath', 300).trim(),
+      resetAtPath: nestedText(mapping, 'resetAtPath', 300).trim(),
+      planPath: nestedText(mapping, 'planPath', 300).trim(),
+      detailPath: nestedText(mapping, 'detailPath', 300).trim(),
+      windowLabel: nestedText(mapping, 'windowLabel', 40, 'Quota').trim() || 'Quota',
+    },
+  };
+  try { validateCustomRequest(request, options); }
+  catch (error) { throw new RequestError(400, error instanceof Error ? error.message : 'The custom API configuration is invalid.'); }
+  if (apiKey && (request.headers.includes(apiKey) || request.body.includes(apiKey))) {
+    throw new RequestError(400, 'Do not put the API key in extra headers or the request body.');
+  }
+  return request;
+};
+
+const resolveRelay = (
+  body: Record<string, unknown>,
+  config: { relays: Relay[] },
+  options: { forTest?: boolean } = {},
+): Relay => {
   const id = field(body, 'id', 128);
   const stored = id ? config.relays.find((relay) => relay.id === id) : undefined;
-  if (id && !stored) throw new RequestError(404, 'This relay was removed. Reopen the management page');
+  if (id && !stored) throw new RequestError(404, 'This connection was removed. Reopen the management page.');
+  const kind = body.kind === 'custom' ? 'custom' : 'auto';
   let baseUrl: string;
-  try { baseUrl = normalizeRelayUrl(field(body, 'baseUrl', 2048)); }
-  catch (error) { throw new RequestError(400, describeError(error)); }
-  const typedKey = field(body, 'apiKey', 4096);
-  if (!typedKey && stored && changesRelayOrigin(stored.baseUrl, baseUrl)) {
-    throw new RequestError(400, 'When changing the site URL, enter that site’s API Key again');
+  try {
+    baseUrl = kind === 'custom'
+      ? normalizeEndpointUrl(field(body, 'baseUrl', 4096))
+      : normalizeRelayUrl(field(body, 'baseUrl', 2048));
+  } catch (error) { throw new RequestError(400, describeError(error)); }
+
+  const rawProviderId = field(body, 'providerId', 120);
+  if (rawProviderId && !VALID_PROVIDER_ID.test(rawProviderId)) {
+    throw new RequestError(400, 'Invalid provider ID format.');
   }
-  const apiKey = typedKey || stored?.apiKey || '';
-  if (!apiKey) throw new RequestError(400, 'Enter an API Key');
-  return { id: stored?.id ?? randomUUID(), name: field(body, 'name', 60), baseUrl, apiKey };
+
+  let apiKey = '';
+  let providerId: string | undefined;
+  const typedKey = field(body, 'apiKey', 4096);
+  rememberSecret(typedKey);
+  let originChanged = false;
+  if (stored) {
+    try {
+      originChanged = stored.kind === 'custom' || kind === 'custom'
+        ? changesEndpointOrigin(stored.baseUrl, baseUrl)
+        : changesRelayOrigin(stored.baseUrl, baseUrl);
+    } catch {
+      originChanged = true;
+    }
+  }
+  if (rawProviderId) {
+    if (originChanged) throw new RequestError(400, 'When changing the site URL, enter that site\'s API Key again.');
+    assertProviderOrigin(rawProviderId, baseUrl);
+    providerId = rawProviderId;
+    apiKey = '';
+  } else {
+    if (!typedKey && stored?.apiKey && originChanged) {
+      throw new RequestError(400, 'When changing the site URL, enter that site\'s API Key again.');
+    }
+    apiKey = typedKey || stored?.apiKey || '';
+    if (!apiKey) throw new RequestError(400, 'Enter an API key.');
+  }
+
+  const enabled = typeof body.enabled === 'boolean' ? body.enabled : (stored?.enabled ?? true);
+  const custom = kind === 'custom'
+    ? customRequest(body, apiKey, { allowEmptyMapping: options.forTest === true })
+    : undefined;
+
+  return {
+    id: stored?.id ?? randomUUID(),
+    name: field(body, 'name', 60),
+    baseUrl,
+    apiKey,
+    ...(providerId ? { providerId } : {}),
+    enabled,
+    kind,
+    ...(custom ? { custom } : {}),
+  };
 };
 
 const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-  if (req.headers.authorization !== `Bearer ${token}`) throw new RequestError(401, 'unauthorized');
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (!tokenMatches(req.headers.authorization)) throw new RequestError(401, 'unauthorized');
+  let url: URL;
+  try {
+    url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  } catch {
+    throw new RequestError(400, 'The request URL is invalid.');
+  }
   if (url.pathname === '/health' && req.method === 'GET') {
     json(res, 200, { ok: true });
   } else if (url.pathname === '/balances' && req.method === 'GET') {
-    json(res, 200, await balanceCache.get(url.searchParams.get('refresh') === '1'));
+    json(res, 200, await getBalances(url.searchParams.get('refresh') === '1', url.searchParams.get('provider') || undefined));
+  } else if (url.pathname === '/opencode-providers' && req.method === 'GET') {
+    const [storeCredentials, configs] = await Promise.all([
+      readStoreCredentials(),
+      Promise.resolve(readOpencodeProviderConfigs(resolveOpencodeConfigDir(HOME))),
+    ]);
+    for (const credential of Object.values(storeCredentials)) rememberSecret(credential.key);
+    for (const config of configs.values()) if (config.inlineApiKey) rememberSecret(config.inlineApiKey, { fromInlineConfig: true });
+    json(res, 200, {
+      providers: listOpencodeProviderCandidates(configs, Object.keys(storeCredentials)),
+    });
+  } else if (url.pathname === '/quota' && req.method === 'POST') {
+    const body = await readBody(req);
+    const request = readQuotaRequest(body);
+    if (!request) {
+      json(res, 400, { ok: false, error: { message: 'invalid quota request' } });
+      return;
+    }
+    json(res, 200, { ok: true, data: await buildQuotaData(request.credentials) });
   } else if (url.pathname === '/relays' && req.method === 'GET') {
+    await readCredentials();
     json(res, 200, { relays: readConfig().relays.map(publicRelay) });
   } else if (url.pathname === '/relays/test' && req.method === 'POST') {
     const body = await readBody(req);
-    const relay = resolveRelay(body, readConfig());
+    const credentials = await readCredentials();
+    const relay = resolveRelay(body, readConfig(), { forTest: true });
     try {
-      const contribution = await fetchRelay(relay);
+      const contribution = await fetchConnection(relay, credentials, { testMode: true });
       json(res, 200, { ok: true, baseUrl: relay.baseUrl, ...contribution });
     } catch (error) {
-      json(res, 200, { ok: false, error: describeError(error) });
+      if (error instanceof CustomMappingTestError) {
+        json(res, 200, { ok: false, error: error.message, raw: error.raw });
+      } else {
+        json(res, 200, { ok: false, error: describeError(error) });
+      }
     }
+  } else if (url.pathname === '/relays/toggle' && req.method === 'POST') {
+    const body = await readBody(req);
+    const id = field(body, 'id', 128);
+    if (!id) throw new RequestError(400, 'Missing connection ID.');
+    await readCredentials();
+    const config = readConfig();
+    const target = config.relays.find((relay) => relay.id === id);
+    if (!target) throw new RequestError(404, 'This connection was removed. Reopen the management page.');
+    target.enabled = Boolean(body.enabled);
+    writeConfig(config);
+    invalidateConfig(`relay:${id}`);
+    json(res, 200, { relays: config.relays.map(publicRelay) });
   } else if (url.pathname === '/relays' && req.method === 'POST') {
     const body = await readBody(req);
+    const credentials = await readCredentials();
     const config = readConfig();
     const relay = resolveRelay(body, config);
-    if (!relay.name) throw new RequestError(400, 'Enter a relay name');
+    if (!relay.name) throw new RequestError(400, 'Enter a connection name.');
+    if (relay.providerId && relay.kind === 'custom' && relay.custom) {
+      const resolvedKey = credentials[relay.providerId]?.key ?? '';
+      if (resolvedKey && (relay.custom.headers.includes(resolvedKey) || relay.custom.body.includes(resolvedKey))) {
+        throw new RequestError(400, 'Do not put the API key in extra headers or the request body.');
+      }
+    }
     const index = config.relays.findIndex((item) => item.id === relay.id);
     if (index >= 0) config.relays[index] = relay;
     else config.relays.push(relay);
     writeConfig(config);
-    balanceCache.invalidate(`relay:${relay.id}`);
+    invalidateConfig(`relay:${relay.id}`);
     json(res, 200, { relays: config.relays.map(publicRelay) });
   } else if (url.pathname === '/relays' && req.method === 'DELETE') {
     const id = url.searchParams.get('id');
-    if (!id) throw new RequestError(400, 'Missing relay id');
+    if (!id) throw new RequestError(400, 'Missing connection ID.');
+    await readCredentials();
     const config = readConfig();
     config.relays = config.relays.filter((relay) => relay.id !== id);
     writeConfig(config);
-    balanceCache.invalidate(`relay:${id}`);
+    invalidateConfig(`relay:${id}`);
     json(res, 200, { relays: config.relays.map(publicRelay) });
   } else throw new RequestError(404, 'not-found');
 };
 
 const server = http.createServer((req, res) => {
-  void handle(req, res).catch((error: unknown) => {
-    if (!res.headersSent && !res.destroyed) {
-      json(res, error instanceof RequestError ? error.status : 500, {
-        error: error instanceof RequestError ? error.message : 'The local service failed. Try again',
-      });
-    }
+  responseSecrets.run(new Set(), () => {
+    void handle(req, res).catch((error: unknown) => {
+      if (!res.headersSent && !res.destroyed) {
+        json(res, error instanceof RequestError ? error.status : 500, {
+          error: error instanceof RequestError ? error.message : 'The local service failed to process the request. Try again.',
+        });
+      }
+    });
   });
 });
 server.listen(port, '127.0.0.1');
