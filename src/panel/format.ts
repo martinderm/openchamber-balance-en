@@ -1,18 +1,22 @@
+import { sourceTranslate, type Translate } from '../shared/i18n.ts';
+
 export const formatTime = (timestamp: number, locale = 'en-US', date = false): string =>
   new Intl.DateTimeFormat(locale, {
     ...(date ? { month: 'numeric' as const, day: 'numeric' as const } : {}),
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(timestamp);
 
-export const formatReset = (timestamp: number | null, locale = 'en-US', now = Date.now()): string | null => {
+export const formatReset = (timestamp: number | null, locale = 'en-US', now = Date.now(), t: Translate = sourceTranslate): string | null => {
   if (!timestamp || !Number.isFinite(timestamp)) return null;
-  if (timestamp <= now) return 'Reset time reached. Refresh.';
+  if (timestamp <= now) return t('Reset time reached. Refresh.');
   const target = new Date(timestamp);
   const today = new Date(now);
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const prefix = target.toDateString() === today.toDateString() ? 'Today ' : target.toDateString() === tomorrow.toDateString() ? 'Tomorrow ' : '';
-  return `${prefix}${formatTime(timestamp, locale, !prefix)} reset`;
+  const time = formatTime(timestamp, locale, target.toDateString() !== today.toDateString() && target.toDateString() !== tomorrow.toDateString());
+  if (target.toDateString() === today.toDateString()) return t('Today {time} reset', { time });
+  if (target.toDateString() === tomorrow.toDateString()) return t('Tomorrow {time} reset', { time });
+  return t('{time} reset', { time });
 };
 
 export const formatStatusReset = (timestamp: number | null, locale = 'en-US', now = Date.now()): string | null => {
